@@ -48,8 +48,17 @@ class TwoStageRun(OperatorCase):
         self.assertEqual(kinds[0], "run_start")
         self.assertIn("handoff", kinds)
         self.assertEqual(kinds[-1], "run_end")
-        path = save(run, self.state)
+        self.assertTrue(run.review.verified, run.review.gaps)
+        self.assertEqual((run.confidence, run.needs_review), ("medium", False))
+        path = save(run, self.state, r.skills)
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        found = json.loads(path.with_name(path.stem + ".findings.json").read_text())
+        self.assertEqual(found["attack"], ["T1059.001", "T1095"])
+        self.assertEqual(found["skills"], [{"name": "triage", "version": "1.0"}, {"name": "fruitshell", "version": "1.0"}])
+        self.assertEqual(found["indicators"], ["203.0.113.66"])
+        self.assertEqual([e["id"] for e in found["evidence"]], ["E1"])
+        self.assertEqual(len(found["evidence"][0]["quotes"]), 2)
+        self.assertTrue(found["evidence"][0]["intact"])
 
     def test_medium_offers_change_tool_and_ask_without_terminal_is_no(self):
         r = self.runner([
@@ -158,7 +167,8 @@ class Stalls(OperatorCase):
 
 REPORT_IR = """Summary: reverse shell from wks07.
 Evidence:
-- "DestinationIp=203.0.113.66 DestinationPort=443 Initiated=true"
+- [E1] "DestinationIp=203.0.113.66 DestinationPort=443 Initiated=true"
+- [E1] "Net.Sockets.TCPClient('203.0.113.66',443)"
 Verdict: malicious
 Containment: recommend blocking 203.0.113.66.
 Next steps:
@@ -194,12 +204,14 @@ class Limits(OperatorCase):
         self.assertIn("not a JSON object", tool_text(run)[0]["text"])
 
     def test_report_flags_indicators_no_tool_returned(self):
-        r = self.runner([tools(READ), report(REPORT.replace("Summary:", "Summary: also 192.0.2.77."))])
+        bad = report(REPORT.replace("Summary:", "Summary: also 192.0.2.77."))
+        r = self.runner([tools(READ), bad, bad])  # the model repeats itself after the gaps note
         run = r.run("Investigate wks07_revshell.log.")
         self.assertEqual(run.ungrounded, ["192.0.2.77"])
 
     def test_a_prefix_of_a_real_indicator_is_not_grounded(self):
-        r = self.runner([tools(READ), report(REPORT.replace("Summary:", "Summary: also 203.0.113.6."))])
+        bad = report(REPORT.replace("Summary:", "Summary: also 203.0.113.6."))
+        r = self.runner([tools(READ), bad, bad])
         run = r.run("Investigate wks07_revshell.log.")
         self.assertEqual(run.ungrounded, ["203.0.113.6"])
 

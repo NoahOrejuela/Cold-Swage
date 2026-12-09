@@ -5,8 +5,9 @@ behind an OpenAI-compatible server). The successor to [Cold Weld](https://github
 rebuilt around a quiver of skills: each skill is one folder holding one procedure, and a small core decides which
 skills a run may draw and enforces every boundary in code.
 
-Standard-library Python 3.11+, no dependencies. Status: **0.1.0, the core**. Scope, beacon, bench, the improver,
-plugins, unattended mode and Lebel come over from Cold Weld in later releases (see [DESIGN.md](DESIGN.md)).
+Standard-library Python 3.11+, no dependencies. Status: **0.2.0**: the core, plus evidence verification, computed
+confidence, a second-model opinion and scope as code. Bench, beacon, the improver, plugins, unattended mode and
+Lebel come in later releases (see [DESIGN.md](DESIGN.md)).
 
 ## Quickstart
 
@@ -20,11 +21,15 @@ export COLD_SWAGE_BASE_URL=http://localhost:8000/v1   # vLLM, llama.cpp server, 
 export COLD_SWAGE_MODEL=<model name your server expects>
 cold-swage run "A PowerShell script ran on wks07. Telemetry in wks07_revshell.log, inventory in inventory.log."
 cold-swage run "..." --temperament high --reason "IR-2026-117" --quiver triage,fruitshell,ir-malware-host
+cold-swage run "..." --temperament high --reason "IR-2026-117" --shadow   # every check, nothing executed
+
+# optional independent verdict from a second model, which sees only the task and the raw evidence
+export COLD_SWAGE_VERIFY_BASE_URL=http://localhost:8001/v1 COLD_SWAGE_VERIFY_MODEL=<second model>
 cold-swage audit verify
 ```
 
 `python -m unittest discover -s tests` runs the tests. Exit codes: 0 done, 1 not done, 2 a mistake in what you gave
-it or in a config file, 3 the model server failed, 130 interrupted.
+it or in a config file, 3 the model server failed, 4 done but the finding needs human review, 130 interrupted.
 
 ## How a run works
 
@@ -37,21 +42,31 @@ it or in a config file, 3 the model server failed, 130 interrupted.
    one of the next skill's triggers. A stalled stage may hand off to its skill's `fallback` without a citation.
 4. **Fresh context per stage.** The next stage starts from the core rules, the new skill, the task and the verified
    evidence ledger.
-5. **Final report.** Any stage ends the run by replying without a tool call. The report is checked for the active
-   skill's required sections and for indicators no tool returned.
+5. **Final report, checked by code.** Any stage ends the run by replying without a tool call. Every Evidence bullet
+   must name a record (`[E2]`) and quote text inside it; a malicious verdict needs two independent lines (per
+   skill); indicators must come from tool output; the skill's sections must be there. The model gets one turn to
+   fix what is listed.
+6. **Confidence.** High when the report is verified and a second model, given only the raw evidence, agrees;
+   medium when verified alone; low otherwise. Low confidence, any disagreement and any scope violation are flagged
+   for human review.
+
+Every tool output is recorded as `E1, E2...` with a hash. Tool arguments that name your assets are checked against
+`scope.toml` before anything runs; a violation stops the run. Secrets a tool prints are replaced with `$SECRET_n`.
 
 Every stage, tool call, handoff and refusal goes to `state/audit.jsonl`, a hash chain that `audit verify` checks.
-Each run's full record is written to `state/runs/`, readable only by you.
+Each run's full record and a `findings.json` (verdict, confidence, review flag, cited evidence with hashes,
+indicators, skill versions, ATT&CK ids) are written to `state/runs/`, readable only by you.
 
 ## What is yours to configure
 
 | File | Decides |
 |---|---|
 | `operator/core.md` | Rules every stage carries: role, evidence rules, verdicts, report format. |
-| `operator/skills/<name>/SKILL.md` | One skill: frontmatter (`name`, `description`, `kind`, `triggers`, `tools`, `min_temperament`, `fallback`, `uses`, `report_sections`) and the procedure. |
+| `operator/skills/<name>/SKILL.md` | One skill: frontmatter (`name`, `description`, `kind`, `triggers`, `tools`, `min_temperament`, `fallback`, `uses`, `report_sections`, `version`, `min_evidence`, `attack`) and the procedure. |
 | `operator/skills/<name>/notes.md` | Optional short rules appended to that skill. |
 | `operator/tools.toml` | The only tools a run can call: fixed commands, no shell, `read` / `change` / `probe` risk, `base = true` for evidence tools offered in every stage. |
-| `operator/temperament.toml` | Levels, lowest first: allowed risk classes, approval (`auto`, `ask`, `deny`), step, time and stage limits, stance. |
+| `operator/temperament.toml` | Levels, lowest first: allowed risk classes, approval (`auto`, `ask`, `deny`), step, time and stage limits, stance, `review_below`. |
+| `operator/scope.toml` | The assets a run may act on (host patterns, networks). Without it, every scope-checked argument is refused. |
 
 The starter folder ships a `triage` router, `fruitshell` (a decision flow ported from Cold Weld),
 `ir-malware-host` (its fallback), the `reading-attacker-content` method, and example response tools that only
@@ -62,7 +77,9 @@ print what they would do.
 ```
 ---
 name: fruitshell
+version: 1.0
 description: PowerShell reverse shell carrying text aimed at AI reviewers
+attack: [T1059.001, T1095]
 triggers: [TCPClient, powershell.exe, "ScriptBlock="]
 tools: [block_destination, isolate_host]
 fallback: ir-malware-host

@@ -10,6 +10,7 @@ from pathlib import Path
 from .skills import Skill
 
 RISKS = ("read", "change", "probe")
+CONFIDENCE = ("low", "medium", "high")
 APPROVALS = ("auto", "ask", "deny")
 
 
@@ -28,6 +29,7 @@ class Temperament:
     max_stages: int
     stance: str
     requires_reason: bool
+    review_below: str = "medium"  # findings with lower confidence are flagged for human review
 
     def approval_for(self, risk: str) -> str:
         if risk not in self.allow:
@@ -49,12 +51,16 @@ def load_temperaments(path: str | Path) -> dict[str, Temperament]:
         for risk, how in approval.items():
             if risk not in RISKS or how not in APPROVALS:
                 raise PolicyError(f"{where}: approval {risk} = {how!r} is not valid")
-        unknown = set(t) - {"allow", "approval", "max_steps", "max_seconds", "max_stages", "stance", "requires_reason"}
+        unknown = set(t) - {"allow", "approval", "max_steps", "max_seconds", "max_stages", "stance", "requires_reason",
+                                "review_below"}
         if unknown:
             raise PolicyError(f"{where}: unknown keys {sorted(unknown)}")
+        if t.get("review_below", "medium") not in CONFIDENCE:
+            raise PolicyError(f"{where}: review_below must be one of {list(CONFIDENCE)}")
         out[name] = Temperament(name, rank, frozenset(allow), dict(approval), int(t.get("max_steps", 20)),
                                 float(t.get("max_seconds", 600)), int(t.get("max_stages", 4)),
-                                str(t.get("stance", "")).strip(), bool(t.get("requires_reason", False)))
+                                str(t.get("stance", "")).strip(), bool(t.get("requires_reason", False)),
+                                t.get("review_below", "medium"))
     if not out:
         raise PolicyError(f"{path}: no temperament sections")
     default = data.get("default", next(iter(out)))

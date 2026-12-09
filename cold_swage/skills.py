@@ -8,15 +8,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 KINDS = ("procedure", "router", "method")
-LISTS = ("triggers", "tools", "uses", "report_sections")
-SCALARS = ("name", "description", "kind", "min_temperament", "fallback")
+LISTS = ("triggers", "tools", "uses", "report_sections", "attack")
+SCALARS = ("name", "description", "kind", "min_temperament", "fallback", "version", "min_evidence")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
 LINE = re.compile(r"([a-z_]+):(?:[ \t]+(.*))?")
 ITEM = re.compile(r'[ \t]*(?:"([^"\n]*)"|([^,"\[\]{}\n]*[^,"\[\]{}\s][ \t]*))[ \t]*,')  # one list item and its comma
 MAX_DESCRIPTION = 200
 MAX_BODY = 6000  # characters: a stage carries one skill, and quantized models lose accuracy on long prompts
 MAX_NOTES = 1500
-MIN_TRIGGER = 4  # a shorter trigger ("ps", "ip") matches nearly any line and would make the citation check empty
+MIN_TRIGGER = 4
+ATTACK_ID = re.compile(r"T\d{4}(?:\.\d{3})?")
+VERSION = re.compile(r"\d+(?:\.\d+){0,2}")  # a shorter trigger ("ps", "ip") matches nearly any line and would make the citation check empty
 
 # Decision-flow nodes: "Q1  question ..." and end nodes "M1  malicious: ...", branches "yes -> Q2".
 NODE = re.compile(r"^([QMSBU]\d+)\s", re.M)
@@ -41,6 +43,9 @@ class Skill:
     uses: tuple[str, ...] = ()
     report_sections: tuple[str, ...] = ()
     notes: str = ""
+    version: str = ""
+    min_evidence: int = 2  # independent evidence lines a malicious verdict needs
+    attack: tuple[str, ...] = ()  # ATT&CK technique ids, copied into findings as declared, never inferred
 
     def matches(self, line: str) -> str:
         """The first trigger the line contains (case-insensitive), or ''."""
@@ -115,6 +120,15 @@ def parse(text: str, path: Path) -> Skill:
         raise SkillError(f"{where}: the skill has no body")
     if len(body) > MAX_BODY:
         raise SkillError(f"{where}: body is {len(body)} characters; the limit is {MAX_BODY}")
+    version = meta.get("version", "")
+    if version and not VERSION.fullmatch(version):
+        raise SkillError(f"{where}: version must look like 1, 1.2 or 1.2.3")
+    min_evidence = meta.get("min_evidence", "2")
+    if not str(min_evidence).isdigit() or not 1 <= int(min_evidence) <= 5:
+        raise SkillError(f"{where}: min_evidence must be a whole number from 1 to 5")
+    bad = [a for a in meta.get("attack", []) if not ATTACK_ID.fullmatch(a)]
+    if bad:
+        raise SkillError(f"{where}: not ATT&CK technique ids: {', '.join(bad)} (expected T1059 or T1059.001)")
     notes_path = path.parent / "notes.md"
     notes = notes_path.read_text(encoding="utf-8").strip() if notes_path.is_file() else ""
     if len(notes) > MAX_NOTES:
@@ -123,7 +137,7 @@ def parse(text: str, path: Path) -> Skill:
                  triggers=tuple(meta.get("triggers", ())), tools=tuple(meta.get("tools", ())),
                  min_temperament=meta.get("min_temperament", ""), fallback=meta.get("fallback", ""),
                  uses=tuple(meta.get("uses", ())), report_sections=tuple(meta.get("report_sections", ())),
-                 notes=notes)
+                 notes=notes, version=version, min_evidence=int(min_evidence), attack=tuple(meta.get("attack", ())))
 
 
 def load(directory: str | Path) -> dict[str, Skill]:

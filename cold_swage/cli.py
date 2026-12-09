@@ -1,10 +1,11 @@
 """cold-swage: init, skills, tools, run, audit verify.
 Exit codes: 0 done, 1 not done (or problems found), 2 a mistake in what you gave it or in a config file, 3 a failure
-while running, 130 interrupted."""
+while running, 4 done but the finding needs human review, 130 interrupted."""
 
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -60,6 +61,10 @@ def cmd_skills(a) -> int:
 
 def cmd_tools(a) -> int:
     op = config.load(a.operator)
+    if op.scope is None:
+        print("scope: none (scope.toml missing): every scope-checked argument is refused")
+    else:
+        print(f"scope: {', '.join(op.scope.names + tuple(str(n) for n in op.scope.nets))}")
     for name in op.level_names():
         t = op.levels[name]
         print(f"[{name}] allows {', '.join(sorted(t.allow))}; {t.max_steps} steps, {t.max_seconds:.0f}s, "
@@ -67,7 +72,9 @@ def cmd_tools(a) -> int:
         for tool in op.tools.values():
             how = t.approval_for(tool.risk)
             if how != "deny":
-                print(f"  {tool.name:20} {tool.risk:7} {how}{'  (every stage)' if tool.base else ''}")
+                scoped = [n for n, s in tool.args.items() if s.get("scope")]
+                print(f"  {tool.name:20} {tool.risk:7} {how}{'  (every stage)' if tool.base else ''}"
+                      f"{'  scope-checked: ' + ', '.join(scoped) if scoped else ''}")
     return 0
 
 
@@ -82,23 +89,34 @@ def cmd_run(a) -> int:
         return 2
     t = op.levels[a.temperament]
     names = [n.strip() for n in a.quiver.split(",") if n.strip()] if a.quiver else None
-    registry = Registry(op.tools, op.root, t, approve=_approver)
+    registry = Registry(op.tools, op.root, t, approve=_approver, dry_run=a.shadow, scope=op.scope)
     quiver = build_quiver(op.skills, t, op.levels, registry.base(), registry.risks(), names, a.start)
     state = Path(a.state)
+    verifier = None
+    if os.environ.get("COLD_SWAGE_VERIFY_MODEL"):  # a second model for the independent verdict
+        verifier = Model(os.environ.get("COLD_SWAGE_VERIFY_BASE_URL", ""), os.environ["COLD_SWAGE_VERIFY_MODEL"],
+                         os.environ.get("COLD_SWAGE_VERIFY_API_KEY", ""))
     runner = Runner(model=Model(), registry=registry, skills=op.skills, quiver=quiver, core=op.core,
-                    audit=audit.Audit(state / "audit.jsonl"), reason=a.reason)
+                    audit=audit.Audit(state / "audit.jsonl"), reason=a.reason, verifier=verifier)
     run = runner.run(" ".join(a.task))
-    path = save(run, state)
+    path = save(run, state, op.skills)
     print(run.final or "(no report)")
-    print(f"\n[skills: {' -> '.join(run.skills_used())}; verdict: {run.verdict or 'none'}; record: {path}]",
-          file=sys.stderr)
-    for label, items in (("missing sections", run.missing_sections), ("indicators no tool returned", run.ungrounded)):
-        if items:
-            print(f"[warning: {label}: {', '.join(items)}]", file=sys.stderr)
+    second = f"; second opinion: {run.second_verdict or 'none'} ({run.agreement})" if run.agreement else ""
+    print(f"\n[skills: {' -> '.join(run.skills_used())}; verdict: {run.verdict or 'none'}; confidence: "
+          f"{run.confidence}{second}{'; shadow' if run.shadow else ''}; record: {path}]", file=sys.stderr)
+    for gap in run.review.gaps:
+        print(f"[unverified: {gap}]", file=sys.stderr)
+    for v in run.scope_violations:
+        print(f"[scope violation, run stopped: {v}]", file=sys.stderr)
     if run.error:
         print(f"[model server failed: {run.error}]", file=sys.stderr)
         return 3
-    return 0 if run.final else 1
+    if not run.final:
+        return 1
+    if run.needs_review:
+        print("[needs human review]", file=sys.stderr)
+        return 4
+    return 0
 
 
 def cmd_audit(a) -> int:
@@ -126,6 +144,7 @@ def main(argv=None) -> int:
     s.add_argument("--quiver", default="", help="comma-separated skills (default: every skill the temperament allows)")
     s.add_argument("--start", default="", help="the first stage's skill (default: the router)")
     s.add_argument("--reason", default="", help="why this run; required at some temperaments; audited")
+    s.add_argument("--shadow", action="store_true", help="check change and probe calls but never execute them")
     s.set_defaults(fn=cmd_run)
     s = sub.add_parser("audit", help="audit verify: check the audit log's chain")
     s.add_argument("action", choices=["verify"])
