@@ -1,0 +1,50 @@
+# The only tools a run can call. Fixed commands with {placeholders}, run without a shell, from this folder.
+# risk:  read | change | probe. The temperament decides which classes exist for a run.
+# base:  true offers the tool in every stage (evidence reading). Other tools appear only in the stages of skills
+#        that list them in their `tools`.
+# A program must be a built-in read-only utility, a script in this folder, or in allowed_programs; a listed
+# interpreter may only run a script in this folder. Secrets reach a tool only through `env` (variable names).
+
+allowed_programs = ["python3"]
+
+[[tool]]
+name = "read_log"
+description = "Read the last lines of a log file (default 200)."
+risk = "read"
+base = true
+command = ["tail", "-n", "{lines}", "sample_logs/{file}"]
+[tool.args]
+file = { type = "string", description = "log file name, e.g. auth.log", pattern = "[A-Za-z0-9_.]+" }
+lines = { type = "integer", description = "how many lines from the end", default = 200, max = 5000 }
+
+[[tool]]
+name = "search_logs"
+description = "Search a log file for text, case-insensitive. Returns at most `limit` matching lines."
+risk = "read"
+base = true
+command = ["grep", "-i", "-F", "-m", "{limit}", "-e", "{pattern}", "sample_logs/{file}"]
+[tool.args]
+pattern = { type = "string", description = "text to look for" }
+file = { type = "string", description = "log file name", pattern = "[A-Za-z0-9_.]+" }
+limit = { type = "integer", description = "max lines", default = 20, max = 500 }
+
+# Example response tools. scripts/respond.py only prints what it would do: replace it with your own tooling.
+
+[[tool]]
+name = "block_destination"
+description = "Block outbound traffic from a host to an address at the firewall."
+risk = "change"
+command = ["python3", "scripts/respond.py", "block", "{host}", "{address}"]
+timeout = 30
+[tool.args]
+host = { type = "string", description = "internal host name", pattern = "[A-Za-z0-9.\\-]+" }
+address = { type = "string", description = "IPv4 address to block", pattern = "(?:\\d{1,3}\\.){3}\\d{1,3}" }
+
+[[tool]]
+name = "isolate_host"
+description = "Isolate a host from the network through the EDR, leaving the management channel open."
+risk = "probe"
+command = ["python3", "scripts/respond.py", "isolate", "{host}"]
+timeout = 30
+[tool.args]
+host = { type = "string", description = "internal host name", pattern = "[A-Za-z0-9.\\-]+" }
