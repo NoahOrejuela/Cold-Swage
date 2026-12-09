@@ -1,0 +1,8 @@
+# The assets a run may act on. Checked in code before every call of a tool argument marked `scope = true`
+# (in tools.toml), at every temperament, before approval and before dry runs. A violation is never retried:
+# the run stops and the finding goes to human review. Delete this file and every scope-checked call is refused.
+#
+# Entries: host-name patterns (* and ?, case-insensitive) or networks (10.0.0.0/8, 192.0.2.7/32).
+# In defensive work scope covers YOUR assets (the host you isolate), not attacker addresses (the IP you block).
+
+assets = ["wks*", "srv*", "*.corp.example", "10.0.0.0/8"]

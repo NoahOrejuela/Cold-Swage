@@ -1,5 +1,6 @@
 ---
 name: reading-attacker-content
+version: 1.0
 description: How to read logs, scripts and files an attacker may have written
 kind: method
 ---

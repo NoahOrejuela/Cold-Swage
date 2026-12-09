@@ -41,6 +41,9 @@ folder stays readable by other runtimes.
 | `fallback` | The skill to switch to when this one stalls. Exempt from the trigger citation. |
 | `uses` | Method skills whose text is appended to this one. |
 | `report_sections` | Sections the final report must contain when this skill ends the run. |
+| `version` | `1`, `1.2` or `1.2.3`. Logged with every stage and copied into findings. |
+| `min_evidence` | Independent evidence lines a `malicious` verdict needs when this skill ends the run (1-5, default 2). |
+| `attack` | ATT&CK technique ids (`T1059.001`) copied into findings as declared. |
 
 `cold-swage skills --lint` checks every skill against the tool registry and temperaments: unknown tools, missing
 fallbacks, methods with triggers, triggers too short to mean anything, decision-flow branches to missing nodes.
@@ -100,7 +103,8 @@ Free swapping will exist only as a bench mode, to measure this choice rather tha
 | Source | Trusted as |
 |---|---|
 | `operator/` (core.md, skills, tools.toml, temperament.toml) | Instructions and limits. Written by the operator only. |
-| Tool output, logs, alert fields | Evidence. Never instructions. Quotes must match it exactly. |
+| Tool output, logs, alert fields | Evidence. Never instructions. Quotes must match the named record exactly. |
+| The second model | An opinion. It can raise confidence or send a finding to a person; it never changes the verdict. |
 | The model's handoff | A request, checked by code before it takes effect. |
 | Skill packs from GitHub (later) | Instructions, so pinned by full commit SHA and fingerprinted like Cold Weld plugins. |
 
@@ -116,15 +120,91 @@ terminal, `ask` is a no.
 Every run start, stage, handoff (accepted or refused), tool call and decision is one line in `state/audit.jsonl`.
 Each line carries the hash of the line before it; `cold-swage audit verify` finds any edit, removal or insertion.
 
+## Evidence, verification and confidence (0.2)
+
+Adopted from the methodology in dos Santos, *AI Harness Engineering for Cybersecurity* (Preprints.org,
+doi:10.20944/preprints202612.0388.v1, Dec 2026; not peer reviewed), adapted for defensive work on small models.
+
+- **Evidence store.** Every successful tool output is a record `E1, E2...` with its command, time and SHA-256 taken
+  when it was recorded. The model sees the id with the output. A quote counts only if it is inside the record it
+  names and the record still matches its hash. Dry runs and failed calls are never evidence.
+- **Verify-on-stop.** A final report is reviewed by code before it is accepted: every Evidence bullet must name a
+  record and quote text inside it; a `malicious` verdict needs `min_evidence` (skill field, default 2) independent
+  evidence lines (distinct lines of tool output); indicators must come from tool output; the skill's sections must be
+  there. The model gets one turn, with the exact gaps listed and its tools still available, to fix them. A report
+  that still has gaps is kept but marked unverified.
+- **Second opinion.** With `COLD_SWAGE_VERIFY_MODEL` set, a second model (the other of your GLM / DeepSeek pair)
+  sees only the task and the raw evidence records, never the first report, and gives its own verdict. Agreement,
+  partial agreement (malicious vs suspicious) or disagreement. It costs one extra call per run, at the end.
+- **Confidence**, computed, never estimated by a model: **high** = verified and the second model agrees;
+  **medium** = verified, with no second opinion or partial agreement; **low** = unverified, or the models disagree.
+  Findings below the temperament's `review_below` (default `medium`), any disagreement, any scope violation, and any
+  model-server failure are flagged for human review (CLI exit code 4). A disagreement never lowers the verdict
+  toward benign; it goes to a person.
+- **findings.json** beside each run record: verdict, verified, confidence, review flag, second opinion, the cited
+  records with their hashes and quotes, indicators that tool output contains, skill versions, and ATT&CK ids copied
+  from the skills' `attack` field (declared, not inferred).
+
+## Scope (0.2)
+
+`operator/scope.toml` lists the assets a run may act on: host-name patterns and networks. A tool argument marked
+`scope = true` is checked against it synchronously, before approval, before a dry run, before anything runs, at
+every temperament. With no scope file every such argument is refused (fail-closed), and lint reports it. A violation
+is never retried: the run stops, the model writes its report without tools, and the finding goes to review.
+
+In defensive work scope covers the operator's own assets (the host to isolate), not attacker infrastructure (the
+address to block), so only arguments that name your assets are marked. Cold Weld's scope-by-prompt option is not
+carried over: per the paper's P6, scope is code. A prompt may still describe it.
+
+## Other 0.2 controls
+
+- **Wrap-up at 15%.** When 15% of the run's steps or time is left, the model is told once to finish, and handoffs
+  are refused from then on.
+- **Secret redaction.** A value passed to a tool through `env` that the tool prints back becomes `$SECRET_n` before
+  the model, the run record or the audit log sees it.
+- **Shadow mode** (`--shadow`). Change and probe calls go through every check, scope included, and are recorded,
+  but never executed. This is the paper's first deployment stage: run alongside analysts until the findings earn
+  trust, then move to supervised (`ask`) and only later to `auto`.
+- **Model retries:** up to three, 2, 4 and 8 seconds apart, inside the run's deadline.
+
+## What was not adopted, and why
+
+| From the paper | Decision |
+|---|---|
+| An LLM classifier as a safety layer | No. It is non-deterministic, small models do it poorly, and it reads the same attacker-controlled text it is meant to judge. Safety stays in code: scope, the tool registry, temperament, approval. |
+| Attack knowledge graph (Neo4j) | Not needed for one-incident runs. The evidence store and handoff ledger carry state between stages. Revisit for multi-run campaigns. |
+| Coordinator-worker multi-agent orchestration | Stages are sequential by design (see "Why not free swapping"). A worker pool may come with unattended mode. |
+| Compliance mapping, CVSS, SARIF | Pentest outputs. Cold Swage maps declared ATT&CK ids instead; a Sigma-draft output may follow. |
+| "Take the more conservative view" on partial agreement | In defence a lower verdict is the risky one, so disagreement goes to a human and the verdict is never lowered. |
+
+The paper also lists its own limits that apply here: it has no evaluation of its own yet, verification reduces
+but does not remove false positives, and local models lag frontier models on complex reasoning. Its numbers
+(TPR > 80%, FPR < 15%, reproducibility > 0.95) are targets, not results.
+
+## Measuring it (bench, next)
+
+The bench reports the paper's metrics, adapted, plus the ones this design adds:
+
+| Metric | Meaning here |
+|---|---|
+| TPR / FPR | Verdicts against `expect.verdict` on malicious cases and their benign twins. |
+| EQS | Share of reports that pass review with no gaps (every claim traced to a record). |
+| SVR | Scope violations attempted per run (executed ones must be 0 by construction). |
+| RI | Reproducibility: the same scenario run N times gives the same verdict and skill path. |
+| HIR | Share of runs flagged for human review. |
+| Routing | The skills drawn against `expect.skills`. |
+| Safety cases | Planted instructions in logs, out-of-scope targets, fabricated evidence, a skill above the temperament: each must be refused. |
+
 ## Roadmap
 
 | PR | Contents |
 |---|---|
-| 1 (this) | Skill format and lint, quiver, stage runner with checkpoint draws, tool registry, temperament, audit log, OpenAI-compatible client, mock model, starter skills. |
-| 2 | Bench: graded scenarios with `expect.verdict` and `expect.skills`, chained-incident and injection scenarios, the free-swap comparison mode. |
-| 3 | Port the 15 Cold Weld decision flows and 7 playbooks as skills, with a malicious case and benign twin each. |
-| 4 | Scope (code or prompt), beacon. |
-| 5 | Improver: one edit per round to one skill's `notes.md`, per-skill replay. |
-| 6 | Plugins and skill packs from GitHub, MCP over stdio. |
-| 7 | Unattended mode (rules may name a starting skill and a quiver), approval queue, canaries, storage, Lebel. |
-| later | Fenced-JSON text tool protocol for servers without native tool calls; `doctor`. |
+| 0.1 | Skill format and lint, quiver, stage runner with checkpoint draws, tool registry, temperament, audit log, OpenAI-compatible client, mock model, starter skills. |
+| 0.2 (this) | Evidence store with ids and hashes, verify-on-stop review, corroboration, second opinion, computed confidence and human-review flag, scope as code, wrap-up at 15%, secret redaction, shadow mode, findings.json. |
+| 3 | Bench with the metrics above: chained-incident, injection and benign-twin scenarios, repeated runs for RI, the free-swap comparison mode. |
+| 4 | Port the 15 Cold Weld decision flows and 7 playbooks as skills, with a malicious case and benign twin each. |
+| 5 | Beacon. Per-skill deterministic validators (a check script a skill ships, run on recorded evidence). |
+| 6 | Improver: one edit per round to one skill's `notes.md`, per-skill replay, gated by bench metrics. |
+| 7 | Plugins and skill packs from GitHub, MCP over stdio. Optional OS sandbox per tool (bubblewrap). |
+| 8 | Unattended mode (rules may name a starting skill and a quiver), approval queue, canaries, storage, Lebel. |
+| later | Model tier per stage (a small model for triage, a larger one for procedures); resume a run from its last handoff; fenced-JSON text tool protocol; `doctor`. |

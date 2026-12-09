@@ -14,7 +14,7 @@ class Arguments(OperatorCase):
     def setUp(self):
         super().setUp()
         op = config.load(self.root)
-        self.reg = Registry(op.tools, op.root, op.levels["high"])
+        self.reg = Registry(op.tools, op.root, op.levels["high"], scope=op.scope)
         self.read = op.tools["read_log"]
 
     def test_values_are_checked_before_anything_runs(self):
@@ -30,14 +30,14 @@ class Arguments(OperatorCase):
                          ["tail", "-n", "200", "sample_logs/a.log"])
 
     def test_grep_no_match_is_an_answer(self):
-        status, text = self.reg.call("search_logs", {"pattern": "zzzz-none", "file": "inventory.log"},
-                                     frozenset({"search_logs"}))
+        status, text, _ = self.reg.call("search_logs", {"pattern": "zzzz-none", "file": "inventory.log"},
+                                        frozenset({"search_logs"}))
         self.assertEqual((status, text), ("ok", "no matching lines"))
 
     def test_dry_run_checks_but_does_not_execute(self):
         self.reg.dry_run = True
-        status, text = self.reg.call("isolate_host", {"host": "wks07"}, frozenset({"isolate_host"}))
-        self.assertEqual(status, "ok")
+        status, text, _ = self.reg.call("isolate_host", {"host": "wks07"}, frozenset({"isolate_host"}))
+        self.assertEqual(status, "dry_run")
         self.assertIn("[dry run]", text)
         with self.assertRaises(ToolError):
             self.reg.call("isolate_host", {"host": "wks07;reboot"}, frozenset({"isolate_host"}))
@@ -48,7 +48,7 @@ class Arguments(OperatorCase):
                        frozenset({"python3"}), self.root)
         self.reg.tools["slow"] = t
         started = time.monotonic()
-        status, text = self.reg.call("slow", {}, frozenset({"slow"}))
+        status, text, _ = self.reg.call("slow", {}, frozenset({"slow"}))
         self.assertEqual(status, "failed")
         self.assertLess(time.monotonic() - started, 10)
 

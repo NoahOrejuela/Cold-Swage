@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Callable
 
 from .policy import RISKS, Temperament
+from .scope import Scope, ScopeViolation
 
 BUILTIN = frozenset({"tail", "head", "grep", "cat", "wc", "dig", "sort", "uniq"})  # read-only utilities
 PLACEHOLDER = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
@@ -113,6 +114,10 @@ def parse_tool(raw: dict, allowed: frozenset[str], base: Path) -> Tool:
     for a, spec in args.items():
         if spec.get("type") not in ("string", "integer"):
             raise ConfigError(f"{where}: argument '{a}' type must be string or integer")
+        if spec.get("scope") and spec["type"] != "string":
+            raise ConfigError(f"{where}: only a string argument can be scope-checked")
+        if set(spec) - {"type", "description", "pattern", "default", "min", "max", "scope"}:
+            raise ConfigError(f"{where}: argument '{a}' has unknown keys")
     used = {m for part in cmd for m in PLACEHOLDER.findall(part)}
     if used - set(args):
         raise ConfigError(f"{where}: placeholders without an argument: {sorted(used - set(args))}")
@@ -168,6 +173,14 @@ def run_command(argv: list[str], *, cwd: Path, env: dict, timeout: float) -> tup
     return text, proc.returncode == 0
 
 
+def redact(text: str, secrets: dict[str, str]) -> str:
+    """A secret a tool echoes never reaches the model, the run record or the audit log: it becomes $SECRET_n."""
+    for n, value in enumerate(sorted(secrets.values(), key=len, reverse=True), 1):
+        if len(value) >= 4:
+            text = text.replace(value, f"$SECRET_{n}")
+    return text
+
+
 def _kill(proc: subprocess.Popen) -> None:
     try:
         if hasattr(os, "killpg"):
@@ -190,6 +203,23 @@ class Registry:
     until: float | None = None  # monotonic deadline; no tool runs past it
     on_call: Callable[[dict], None] = field(default=lambda rec: None)
 
+    scope: Scope | None = None  # None: every scope-checked argument is refused (fail-closed)
+
+    def scoped(self) -> dict[str, list[str]]:
+        """Tool name -> its scope-checked arguments."""
+        return {n: [a for a, s in t.args.items() if s.get("scope")] for n, t in self.tools.items()
+                if any(s.get("scope") for s in t.args.values())}
+
+    def check_scope(self, tool: Tool, args: dict) -> None:
+        for a, spec in tool.args.items():
+            if not spec.get("scope"):
+                continue
+            value = args.get(a) if args.get(a) is not None else spec.get("default", "")
+            if self.scope is None:
+                raise ScopeViolation(f"{tool.name}: {a}={value!r} refused: there is no scope.toml, so no asset is in scope")
+            if not self.scope.allows(str(value)):
+                raise ScopeViolation(f"{tool.name}: {a}={value!r} is outside the engagement scope")
+
     def base(self) -> set[str]:
         return {n for n, t in self.tools.items() if t.base}
 
@@ -199,28 +229,36 @@ class Registry:
     def schemas(self, names) -> list[dict]:
         return [self.tools[n].schema() for n in sorted(names) if n in self.tools]
 
-    def call(self, name: str, args: dict, visible: frozenset[str]) -> tuple[str, str]:
-        """Returns (status, text). status: ok | failed | denied. Raises ToolError for a bad call."""
+    def call(self, name: str, args: dict, visible: frozenset[str]) -> tuple[str, str, list[str]]:
+        """Returns (status, text, argv). status: ok | failed | denied | dry_run.
+        Raises ToolError for a bad call and ScopeViolation for an asset outside the scope, before anything runs."""
         if name not in visible or name not in self.tools:
             raise ToolError(f"no tool named '{name}' in this stage. Available: {', '.join(sorted(visible))}")
         tool = self.tools[name]
         argv = tool.argv(args)
+        try:
+            self.check_scope(tool, args)  # synchronous, before approval and execution, every risk class
+        except ScopeViolation as exc:
+            self.on_call({"tool": name, "args": args, "risk": tool.risk, "status": "scope_violation", "why": str(exc)})
+            raise
         how = self.temperament.approval_for(tool.risk)
         if how == "ask" and not self.dry_run:
             how = "auto" if self.approve(tool, args) else "deny"
         record = {"tool": name, "args": args, "risk": tool.risk, "approval": how, "dry_run": self.dry_run}
         if how == "deny":
             self.on_call({**record, "status": "denied"})
-            return "denied", f"{name} was not approved. Recommend it under Next steps instead."
+            return "denied", f"{name} was not approved. Recommend it under Next steps instead.", argv
         if self.dry_run and tool.risk != "read":
             self.on_call({**record, "status": "dry_run"})
-            return "ok", f"[dry run] {name} passed every check and would have run: {' '.join(argv)}"
+            return "dry_run", f"[dry run] {name} passed every check and would have run: {' '.join(argv)}", argv
         left = tool.timeout if self.until is None else min(tool.timeout, self.until - time.monotonic())
         if left <= 0:
             self.on_call({**record, "status": "failed"})
-            return "failed", "no time left in this run to start a tool"
+            return "failed", "no time left in this run to start a tool", argv
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"}
-        env.update({k: os.environ[k] for k in tool.env if k in os.environ})
+        secrets = {k: os.environ[k] for k in tool.env if k in os.environ}
+        env.update(secrets)
         text, ok = run_command(argv, cwd=self.root, env=env, timeout=left)
+        text = redact(text, secrets)
         self.on_call({**record, "status": "ok" if ok else "failed"})
-        return ("ok" if ok else "failed"), text
+        return ("ok" if ok else "failed"), text, argv

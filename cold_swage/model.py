@@ -86,7 +86,7 @@ class Model:
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
         last = ""
-        for attempt in range(3):
+        for attempt in range(4):  # the first try and up to three retries, 2, 4 and 8 seconds apart
             left = self.timeout if self.until is None else min(self.timeout, self.until - time.monotonic())
             if left <= 1:
                 raise ModelError("out of time before the model answered")
@@ -100,8 +100,8 @@ class Model:
                     break  # a request the server will never accept
             except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
                 last = str(exc)
-            if attempt < 2:
-                time.sleep(min(2 ** attempt, max(0.0, (self.until or float("inf")) - time.monotonic())))
+            if attempt < 3:
+                time.sleep(min(2 ** (attempt + 1), max(0.0, (self.until or float("inf")) - time.monotonic())))
         raise ModelError(f"the model server failed: {last}")
 
 

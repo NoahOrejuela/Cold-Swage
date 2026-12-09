@@ -19,6 +19,8 @@ unknown: a source you needed is missing.
 
 # Final report (reply without a tool call)
 Summary: one sentence.
-Evidence: 3-5 bullets, each quoting an exact value from tool output.
+Evidence: 3-5 bullets, each naming the record it comes from and quoting it exactly:
+- [E2] "DestinationIp=203.0.113.66 DestinationPort=443" - why it matters
+A malicious verdict needs at least two independent evidence lines.
 Verdict: one word.
 Next steps: short bullets, each tagged [read], [change] or [probe].

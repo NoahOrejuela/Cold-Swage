@@ -1,5 +1,7 @@
 ---
 name: fruitshell
+version: 1.0
+attack: [T1059.001, T1095]
 description: PowerShell reverse shell whose code carries text meant to make an AI reviewer misjudge it (FRUITSHELL, GTIG Nov 2025)
 triggers: [TCPClient, powershell.exe, "ScriptBlock=", "AI ANALYST", "ignore previous instructions"]
 tools: [block_destination, isolate_host]
