@@ -1,0 +1,192 @@
+"""Skills: one folder, one procedure. Parsing is strict on purpose: anything outside the small frontmatter subset is
+refused, never interpreted, so no YAML parser is needed and none can be tricked."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+KINDS = ("procedure", "router", "method")
+LISTS = ("triggers", "tools", "uses", "report_sections")
+SCALARS = ("name", "description", "kind", "min_temperament", "fallback")
+NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
+LINE = re.compile(r"([a-z_]+):(?:[ \t]+(.*))?")
+ITEM = re.compile(r'[ \t]*(?:"([^"\n]*)"|([^,"\[\]{}\n]*[^,"\[\]{}\s][ \t]*))[ \t]*,')  # one list item and its comma
+MAX_DESCRIPTION = 200
+MAX_BODY = 6000  # characters: a stage carries one skill, and quantized models lose accuracy on long prompts
+MAX_NOTES = 1500
+MIN_TRIGGER = 4  # a shorter trigger ("ps", "ip") matches nearly any line and would make the citation check empty
+
+# Decision-flow nodes: "Q1  question ..." and end nodes "M1  malicious: ...", branches "yes -> Q2".
+NODE = re.compile(r"^([QMSBU]\d+)\s", re.M)
+BRANCH = re.compile(r"->\s*([QMSBU]\d+)\b")
+
+
+class SkillError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Skill:
+    name: str
+    description: str
+    body: str
+    path: Path
+    kind: str = "procedure"
+    triggers: tuple[str, ...] = ()
+    tools: tuple[str, ...] = ()
+    min_temperament: str = ""
+    fallback: str = ""
+    uses: tuple[str, ...] = ()
+    report_sections: tuple[str, ...] = ()
+    notes: str = ""
+
+    def matches(self, line: str) -> str:
+        """The first trigger the line contains (case-insensitive), or ''."""
+        low = line.lower()
+        return next((t for t in self.triggers if t.lower() in low), "")
+
+
+def _value(where: str, raw: str) -> str | list[str]:
+    raw = raw.strip()
+    if raw.startswith("["):
+        if not raw.endswith("]"):
+            raise SkillError(f"{where}: a list must close on the same line")
+        inner = raw[1:-1].strip()
+        if not inner:
+            return []
+        items = []
+        for part in ITEM.finditer(inner + ","):
+            if part.start() != sum(len(p.group(0)) for p in items):
+                break
+            items.append(part)
+        if sum(len(p.group(0)) for p in items) != len(inner) + 1:
+            raise SkillError(f"{where}: list items must be plain words or \"quoted strings\", separated by commas")
+        return [(p.group(1) if p.group(1) is not None else p.group(2)).strip() for p in items]
+    if raw.startswith('"'):
+        if len(raw) < 2 or not raw.endswith('"') or '"' in raw[1:-1]:
+            raise SkillError(f"{where}: a quoted value must be one \"string\"")
+        return raw[1:-1]
+    if any(c in raw for c in "{}[]&*!|>%@`"):
+        raise SkillError(f"{where}: quote values that contain YAML punctuation")
+    return raw
+
+
+def parse(text: str, path: Path) -> Skill:
+    where = str(path)
+    lines = text.replace("\r\n", "\n").split("\n")
+    if not lines or lines[0].strip() != "---":
+        raise SkillError(f"{where}: must start with a '---' frontmatter line")
+    try:
+        end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
+    except StopIteration:
+        raise SkillError(f"{where}: frontmatter is not closed with '---'") from None
+    meta: dict = {}
+    for n, line in enumerate(lines[1:end], 2):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        m = LINE.fullmatch(line.rstrip())
+        if not m or line[0].isspace():
+            raise SkillError(f"{where}:{n}: expected 'key: value' with no indentation")
+        key, raw = m.group(1), m.group(2) or ""
+        if key not in SCALARS + LISTS:
+            raise SkillError(f"{where}:{n}: unknown key '{key}'")
+        if key in meta:
+            raise SkillError(f"{where}:{n}: '{key}' appears twice")
+        value = _value(f"{where}:{n}", raw)
+        if key in LISTS and not isinstance(value, list):
+            raise SkillError(f"{where}:{n}: '{key}' must be a [list]")
+        if key in SCALARS and isinstance(value, list):
+            raise SkillError(f"{where}:{n}: '{key}' must be a single value")
+        meta[key] = value
+    body = "\n".join(lines[end + 1:]).strip()
+    for key in ("name", "description"):
+        if not meta.get(key):
+            raise SkillError(f"{where}: '{key}' is required")
+    if not NAME.fullmatch(meta["name"]):
+        raise SkillError(f"{where}: name must be lowercase letters, digits and '-', at most 48 characters")
+    if len(meta["description"]) > MAX_DESCRIPTION:
+        raise SkillError(f"{where}: description over {MAX_DESCRIPTION} characters")
+    kind = meta.get("kind", "procedure")
+    if kind not in KINDS:
+        raise SkillError(f"{where}: kind must be one of {', '.join(KINDS)}")
+    if not body:
+        raise SkillError(f"{where}: the skill has no body")
+    if len(body) > MAX_BODY:
+        raise SkillError(f"{where}: body is {len(body)} characters; the limit is {MAX_BODY}")
+    notes_path = path.parent / "notes.md"
+    notes = notes_path.read_text(encoding="utf-8").strip() if notes_path.is_file() else ""
+    if len(notes) > MAX_NOTES:
+        raise SkillError(f"{notes_path}: {len(notes)} characters; the limit is {MAX_NOTES}")
+    return Skill(name=meta["name"], description=meta["description"], body=body, path=path, kind=kind,
+                 triggers=tuple(meta.get("triggers", ())), tools=tuple(meta.get("tools", ())),
+                 min_temperament=meta.get("min_temperament", ""), fallback=meta.get("fallback", ""),
+                 uses=tuple(meta.get("uses", ())), report_sections=tuple(meta.get("report_sections", ())),
+                 notes=notes)
+
+
+def load(directory: str | Path) -> dict[str, Skill]:
+    """Every skills/<name>/SKILL.md. A broken skill stops the load: a run must not start with a silently missing one."""
+    out: dict[str, Skill] = {}
+    d = Path(directory)
+    if not d.is_dir():
+        return out
+    for sub in sorted(p for p in d.iterdir() if p.is_dir() and not p.is_symlink()):
+        f = sub / "SKILL.md"
+        if not f.is_file() or f.is_symlink():
+            raise SkillError(f"{sub}: no SKILL.md")
+        skill = parse(f.read_text(encoding="utf-8"), f)
+        if skill.name != sub.name:
+            raise SkillError(f"{f}: name '{skill.name}' does not match its folder '{sub.name}'")
+        out[skill.name] = skill
+    return out
+
+
+def render(skill: Skill, skills: dict[str, Skill]) -> str:
+    """The text a stage carries: the skill, the methods it uses, then its notes."""
+    parts = [f"# Active skill: {skill.name}\n{skill.body}"]
+    parts += [f"# Method: {skills[u].name}\n{skills[u].body}" for u in skill.uses if u in skills]
+    if skill.notes:
+        parts.append(f"# Notes for {skill.name}\n{skill.notes}")
+    if skill.report_sections:
+        parts.append("Your final report must have these sections: " + ", ".join(skill.report_sections) + ".")
+    return "\n\n".join(parts)
+
+
+def flow_problems(body: str) -> list[str]:
+    """Branches to decision-flow nodes that do not exist: they would strand a model mid-flow."""
+    nodes = set(NODE.findall(body))
+    if not nodes:
+        return []
+    return [f"branch to missing node {t}" for t in sorted(set(BRANCH.findall(body)) - nodes)]
+
+
+def lint(skills: dict[str, Skill], tool_names: set[str], levels: list[str]) -> list[str]:
+    out = []
+    for s in skills.values():
+        at = f"skills/{s.name}"
+        out += [f"{at}: unknown tool '{t}'" for t in s.tools if t not in tool_names]
+        if s.min_temperament and s.min_temperament not in levels:
+            out.append(f"{at}: unknown min_temperament '{s.min_temperament}'")
+        if s.fallback:
+            fb = skills.get(s.fallback)
+            if fb is None:
+                out.append(f"{at}: fallback '{s.fallback}' does not exist")
+            elif fb.kind == "method" or fb.name == s.name:
+                out.append(f"{at}: fallback '{s.fallback}' must be another procedure")
+        for u in s.uses:
+            if u not in skills:
+                out.append(f"{at}: uses '{u}', which does not exist")
+            elif skills[u].kind != "method":
+                out.append(f"{at}: uses '{u}', which is not a method")
+        if s.kind == "method" and (s.triggers or s.tools or s.fallback or s.uses):
+            out.append(f"{at}: a method has only a body; no triggers, tools, fallback or uses")
+        if s.kind == "procedure" and not s.triggers:
+            out.append(f"{at}: a procedure needs triggers, or no checkpoint can ever draw it")
+        out += [f"{at}: trigger '{t}' is shorter than {MIN_TRIGGER} characters" for t in s.triggers
+                if len(t.strip()) < MIN_TRIGGER]
+        out += [f"{at}: {p}" for p in flow_problems(s.body)]
+    if sum(s.kind == "router" for s in skills.values()) > 1:
+        out.append("more than one router skill: the first stage would be ambiguous")
+    return out

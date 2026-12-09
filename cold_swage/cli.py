@@ -1,0 +1,144 @@
+"""cold-swage: init, skills, tools, run, audit verify.
+Exit codes: 0 done, 1 not done (or problems found), 2 a mistake in what you gave it or in a config file, 3 a failure
+while running, 130 interrupted."""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import sys
+from pathlib import Path
+
+from . import __version__, audit, config
+from .model import Model
+from .policy import PolicyError, build_quiver
+from .runner import Runner, save
+from .skills import SkillError
+from .tools import ConfigError, Registry, Tool
+
+DATA = Path(__file__).parent / "data"
+
+
+def _approver(tool: Tool, args: dict) -> bool:
+    if not sys.stdin.isatty():
+        return False  # no terminal: an "ask" is a no
+    answer = input(f"\nApprove {tool.risk} tool {tool.name} with {args}? [y/N] ")
+    return answer.strip().lower() in ("y", "yes")
+
+
+def cmd_init(a) -> int:
+    dest = Path(a.dir) / "operator"
+    if dest.exists():
+        print(f"{dest} already exists; nothing copied", file=sys.stderr)
+        return 2
+    shutil.copytree(DATA / "operator", dest)
+    (Path(a.dir) / "state").mkdir(exist_ok=True, mode=0o700)
+    print(f"Copied a starter operator folder to {dest}. Review tools.toml and temperament.toml, then "
+          "`cold-swage skills --lint`.")
+    return 0
+
+
+def cmd_skills(a) -> int:
+    op = config.load(a.operator)
+    for name, t in ((n, op.levels[n]) for n in op.level_names()):
+        try:
+            q = build_quiver(op.skills, t, op.levels, {n for n, x in op.tools.items() if x.base},
+                             {n: x.risk for n, x in op.tools.items()})
+            print(f"[{name}] entry {q.entry}; quiver: {', '.join(q.skills)}; tools: {', '.join(sorted(q.ceiling))}")
+        except PolicyError as exc:
+            print(f"[{name}] {exc}")
+    for s in op.skills.values():
+        extra = f" triggers: {', '.join(s.triggers)}" if s.triggers else ""
+        print(f"  {s.name} ({s.kind}{', from ' + s.min_temperament if s.min_temperament else ''}): {s.description}{extra}")
+    problems = op.problems()
+    for p in problems:
+        print(f"problem: {p}")
+    if a.lint and not problems:
+        print("lint: no problems")
+    return 1 if problems else 0
+
+
+def cmd_tools(a) -> int:
+    op = config.load(a.operator)
+    for name in op.level_names():
+        t = op.levels[name]
+        print(f"[{name}] allows {', '.join(sorted(t.allow))}; {t.max_steps} steps, {t.max_seconds:.0f}s, "
+              f"{t.max_stages} stages")
+        for tool in op.tools.values():
+            how = t.approval_for(tool.risk)
+            if how != "deny":
+                print(f"  {tool.name:20} {tool.risk:7} {how}{'  (every stage)' if tool.base else ''}")
+    return 0
+
+
+def cmd_run(a) -> int:
+    op = config.load(a.operator)
+    if op.problems():
+        for p in op.problems():
+            print(f"problem: {p}", file=sys.stderr)
+        return 2
+    if a.temperament not in op.levels:
+        print(f"no temperament '{a.temperament}'. Levels: {', '.join(op.level_names())}", file=sys.stderr)
+        return 2
+    t = op.levels[a.temperament]
+    names = [n.strip() for n in a.quiver.split(",") if n.strip()] if a.quiver else None
+    registry = Registry(op.tools, op.root, t, approve=_approver)
+    quiver = build_quiver(op.skills, t, op.levels, registry.base(), registry.risks(), names, a.start)
+    state = Path(a.state)
+    runner = Runner(model=Model(), registry=registry, skills=op.skills, quiver=quiver, core=op.core,
+                    audit=audit.Audit(state / "audit.jsonl"), reason=a.reason)
+    run = runner.run(" ".join(a.task))
+    path = save(run, state)
+    print(run.final or "(no report)")
+    print(f"\n[skills: {' -> '.join(run.skills_used())}; verdict: {run.verdict or 'none'}; record: {path}]",
+          file=sys.stderr)
+    for label, items in (("missing sections", run.missing_sections), ("indicators no tool returned", run.ungrounded)):
+        if items:
+            print(f"[warning: {label}: {', '.join(items)}]", file=sys.stderr)
+    if run.error:
+        print(f"[model server failed: {run.error}]", file=sys.stderr)
+        return 3
+    return 0 if run.final else 1
+
+
+def cmd_audit(a) -> int:
+    ok, msg = audit.verify(Path(a.state) / "audit.jsonl")
+    print(msg)
+    return 0 if ok else 1
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="cold-swage", description="Skill-based defensive-security harness.")
+    p.add_argument("--version", action="version", version=__version__)
+    p.add_argument("--operator", default="operator", help="operator folder (default ./operator)")
+    p.add_argument("--state", default="state", help="state folder (default ./state)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("init", help="copy a starter operator folder here")
+    s.add_argument("dir", nargs="?", default=".")
+    s.set_defaults(fn=cmd_init)
+    s = sub.add_parser("skills", help="list skills and each temperament's quiver; --lint for problems only")
+    s.add_argument("--lint", action="store_true")
+    s.set_defaults(fn=cmd_skills)
+    sub.add_parser("tools", help="what each temperament lets a run use").set_defaults(fn=cmd_tools)
+    s = sub.add_parser("run", help="run one task")
+    s.add_argument("task", nargs="+")
+    s.add_argument("--temperament", default="")
+    s.add_argument("--quiver", default="", help="comma-separated skills (default: every skill the temperament allows)")
+    s.add_argument("--start", default="", help="the first stage's skill (default: the router)")
+    s.add_argument("--reason", default="", help="why this run; required at some temperaments; audited")
+    s.set_defaults(fn=cmd_run)
+    s = sub.add_parser("audit", help="audit verify: check the audit log's chain")
+    s.add_argument("action", choices=["verify"])
+    s.set_defaults(fn=cmd_audit)
+    a = p.parse_args(argv)
+    try:
+        return a.fn(a)
+    except (SkillError, PolicyError, ConfigError, ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

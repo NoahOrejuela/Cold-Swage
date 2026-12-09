@@ -1,0 +1,127 @@
+"""The model: an OpenAI-compatible chat server (vLLM, llama.cpp, SGLang, Ollama), and a scripted stand-in for tests."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+
+
+class ModelError(RuntimeError):
+    pass
+
+
+@dataclass
+class Call:
+    id: str
+    name: str
+    args: dict | None  # None: the model sent arguments that are not a JSON object
+    raw: str = ""
+
+
+@dataclass
+class Reply:
+    text: str = ""
+    calls: list[Call] = field(default_factory=list)
+    reasoning: str = ""
+    tokens_in: int = 0
+    tokens_out: int = 0
+
+    def message(self) -> dict:
+        """The assistant message to append to the conversation."""
+        m: dict = {"role": "assistant", "content": self.text}
+        if self.calls:
+            m["tool_calls"] = [{"id": c.id, "type": "function",
+                                "function": {"name": c.name, "arguments": c.raw or json.dumps(c.args or {})}}
+                               for c in self.calls]
+        if self.reasoning:
+            m["reasoning_content"] = self.reasoning  # some servers need it back to continue a tool call
+        return m
+
+
+def parse_reply(data: dict) -> Reply:
+    try:
+        msg = data["choices"][0]["message"]
+    except (KeyError, IndexError, TypeError):
+        raise ModelError(f"the server's reply has no message: {str(data)[:300]}") from None
+    calls = []
+    for i, c in enumerate(msg.get("tool_calls") or []):
+        fn = c.get("function") or {}
+        raw = fn.get("arguments") or "{}"
+        try:
+            args = json.loads(raw) if isinstance(raw, str) else raw
+        except json.JSONDecodeError:
+            args = None
+        calls.append(Call(c.get("id") or f"call_{i}", str(fn.get("name", "")), args if isinstance(args, dict) else None,
+                          raw if isinstance(raw, str) else json.dumps(raw)))
+    usage = data.get("usage") or {}
+    return Reply(msg.get("content") or "", calls, msg.get("reasoning_content") or msg.get("reasoning") or "",
+                 int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0))
+
+
+class Model:
+    """Settings come from COLD_SWAGE_BASE_URL, _MODEL, _API_KEY, _MAX_TOKENS, _TEMPERATURE, _TIMEOUT, _EXTRA_BODY."""
+
+    def __init__(self, base_url: str = "", name: str = "", api_key: str = "", *, max_tokens: int | None = None,
+                 temperature: float | None = None, timeout: float | None = None, extra_body: dict | None = None):
+        env = os.environ.get
+        self.base_url = (base_url or env("COLD_SWAGE_BASE_URL", "http://localhost:8000/v1")).rstrip("/")
+        self.name = name or env("COLD_SWAGE_MODEL", "")
+        self.api_key = api_key or env("COLD_SWAGE_API_KEY", "")
+        self.max_tokens = max_tokens or int(env("COLD_SWAGE_MAX_TOKENS", "4096"))
+        self.temperature = float(env("COLD_SWAGE_TEMPERATURE", "0.2")) if temperature is None else temperature
+        self.timeout = timeout or float(env("COLD_SWAGE_TIMEOUT", "600"))
+        self.extra_body = extra_body if extra_body is not None else json.loads(env("COLD_SWAGE_EXTRA_BODY", "{}"))
+        self.until: float | None = None  # monotonic deadline set by the runner
+
+    def chat(self, messages: list[dict], tools: list[dict] | None) -> Reply:
+        body = {"model": self.name, "messages": messages, "max_tokens": self.max_tokens,
+                "temperature": self.temperature, **self.extra_body}
+        if tools:
+            body["tools"] = tools
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        last = ""
+        for attempt in range(3):
+            left = self.timeout if self.until is None else min(self.timeout, self.until - time.monotonic())
+            if left <= 1:
+                raise ModelError("out of time before the model answered")
+            req = urllib.request.Request(self.base_url + "/chat/completions", json.dumps(body).encode(), headers)
+            try:
+                with urllib.request.urlopen(req, timeout=left) as resp:
+                    return parse_reply(json.load(resp))
+            except urllib.error.HTTPError as exc:
+                last = f"HTTP {exc.code}: {exc.read(300).decode(errors='replace')}"
+                if exc.code < 500 and exc.code != 429:
+                    break  # a request the server will never accept
+            except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+                last = str(exc)
+            if attempt < 2:
+                time.sleep(min(2 ** attempt, max(0.0, (self.until or float("inf")) - time.monotonic())))
+        raise ModelError(f"the model server failed: {last}")
+
+
+class ScriptedModel:
+    """Replays a list of replies in order and records what it was sent. Each item is a Reply, or a function of the
+    messages that returns one, so a test can react to what the harness showed the model."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.seen: list[tuple[list[dict], list[dict] | None]] = []
+        self.until = None
+
+    def chat(self, messages, tools):
+        self.seen.append(([dict(m) for m in messages], tools))
+        if not self.script:
+            return Reply("Summary: out of script.\nVerdict: unknown")
+        item = self.script.pop(0)
+        return item(messages) if callable(item) else item
+
+
+def call(name: str, i: int = 0, **args) -> Call:
+    """Shorthand for tests and docs."""
+    return Call(f"call_{name}_{i}", name, args, json.dumps(args))

@@ -1,0 +1,37 @@
+# How aggressive a run may be. Sections are levels, lowest first: a skill's min_temperament compares by this order.
+# allow:     risk classes this level may use at all (read, change, probe). A class not allowed is never shown.
+# approval:  per class, auto | ask | deny. "ask" needs a terminal; with none it is a no.
+# Limits are shared by every stage of a run. max_stages caps how many skills one run may draw.
+
+default = "low"   # must stay above the first [section]
+
+[low]
+allow = ["read"]
+max_steps = 20
+max_seconds = 600
+max_stages = 3
+stance = """\
+Read only. Observe and report. If the task needs a change or an action on a live system, do not attempt it:
+describe it under Next steps with the evidence that justifies it, so the operator can rerun at a higher level."""
+
+[medium]
+allow = ["read", "change"]
+approval = { change = "ask" }
+max_steps = 30
+max_seconds = 900
+max_stages = 4
+stance = """\
+You may read, and make changes with the change tools, one at a time. Before each change, state what it does,
+what it could break and how to revert it. You may not scan or act on live systems: recommend that instead."""
+
+[high]
+allow = ["read", "change", "probe"]
+approval = { change = "auto", probe = "auto" }
+max_steps = 60
+max_seconds = 1800
+max_stages = 4
+requires_reason = true
+stance = """\
+Incident response mode. The operator has authorized every tool you can see, including active responses, to scope
+and contain the incident in the stated reason. Work from least to most disruptive. Before each action, say in one
+line what you expect and why it is justified; afterwards, say what happened. Every call is audited."""

@@ -1,0 +1,226 @@
+"""The operator's tools: fixed commands with {placeholders}, run without a shell. The model fills in arguments; it
+never names a program, a path outside the operator folder, or a flag the operator did not write."""
+
+from __future__ import annotations
+
+import os
+import re
+import signal
+import subprocess
+import time
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from .policy import RISKS, Temperament
+
+BUILTIN = frozenset({"tail", "head", "grep", "cat", "wc", "dig", "sort", "uniq"})  # read-only utilities
+PLACEHOLDER = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
+MAX_OUTPUT = 4_000_000  # bytes read from a tool before it is stopped
+DEFAULT_TIMEOUT = 60.0
+
+
+class ToolError(ValueError):
+    """A bad call. The message is written for the model to read and fix."""
+
+
+class ConfigError(ValueError):
+    """A mistake in tools.toml."""
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    description: str
+    risk: str
+    command: tuple[str, ...]
+    args: dict
+    timeout: float = DEFAULT_TIMEOUT
+    base: bool = False  # offered in every stage (evidence reading), not only by the skills that list it
+    env: tuple[str, ...] = ()  # names of environment variables passed through (secrets go here, never in args)
+
+    def schema(self) -> dict:
+        props, required = {}, []
+        for name, spec in self.args.items():
+            props[name] = {"type": spec["type"], "description": spec.get("description", "")}
+            if "default" not in spec:
+                required.append(name)
+        return {"type": "function", "function": {"name": self.name, "description": f"[{self.risk}] {self.description}",
+                                                 "parameters": {"type": "object", "properties": props,
+                                                                "required": required}}}
+
+    def argv(self, given: dict) -> list[str]:
+        if not isinstance(given, dict):
+            raise ToolError(f"{self.name}: arguments must be an object")
+        unknown = set(given) - set(self.args)
+        if unknown:
+            raise ToolError(f"{self.name}: unknown arguments {sorted(unknown)}; it takes {sorted(self.args)}")
+        values = {}
+        for name, spec in self.args.items():
+            v = given.get(name)
+            if v is None:  # small models send null for "not given"
+                if "default" not in spec:
+                    raise ToolError(f"{self.name}: '{name}' is required")
+                v = spec["default"]
+            if spec["type"] == "integer":
+                if isinstance(v, bool) or not isinstance(v, (int, str)) or not str(v).strip().lstrip("-").isdigit():
+                    raise ToolError(f"{self.name}: '{name}' must be a whole number")
+                v = int(v)
+                lo, hi = spec.get("min", 1), spec.get("max", 10_000)
+                if not lo <= v <= hi:
+                    raise ToolError(f"{self.name}: '{name}' must be between {lo} and {hi}")
+                values[name] = str(v)
+            else:
+                if not isinstance(v, str) or not v or "\x00" in v or "\n" in v:
+                    raise ToolError(f"{self.name}: '{name}' must be a non-empty single-line string")
+                if v.startswith("-"):
+                    raise ToolError(f"{self.name}: '{name}' may not start with '-'")
+                if "pattern" in spec and not re.fullmatch(spec["pattern"], v):
+                    raise ToolError(f"{self.name}: '{name}' must match {spec['pattern']}")
+                values[name] = v
+        return [PLACEHOLDER.sub(lambda m: values[m.group(1)], part) for part in self.command]
+
+
+Approver = Callable[[Tool, dict], bool]
+
+
+def deny_all(tool: Tool, args: dict) -> bool:
+    return False
+
+
+def _inside(path: str, base: Path) -> bool:
+    try:
+        return (base / path).resolve().is_relative_to(base.resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def parse_tool(raw: dict, allowed: frozenset[str], base: Path) -> Tool:
+    name = raw.get("name", "")
+    where = f"tools.toml tool '{name}'"
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", str(name)):
+        raise ConfigError(f"{where}: name must be lowercase letters, digits and '_'")
+    unknown = set(raw) - {"name", "description", "risk", "command", "args", "timeout", "base", "env"}
+    if unknown:
+        raise ConfigError(f"{where}: unknown keys {sorted(unknown)}")
+    if raw.get("risk") not in RISKS:
+        raise ConfigError(f"{where}: risk must be one of {list(RISKS)}")
+    cmd = raw.get("command")
+    if not isinstance(cmd, list) or not cmd or not all(isinstance(c, str) for c in cmd):
+        raise ConfigError(f"{where}: command must be a list of strings")
+    args = raw.get("args", {})
+    for a, spec in args.items():
+        if spec.get("type") not in ("string", "integer"):
+            raise ConfigError(f"{where}: argument '{a}' type must be string or integer")
+    used = {m for part in cmd for m in PLACEHOLDER.findall(part)}
+    if used - set(args):
+        raise ConfigError(f"{where}: placeholders without an argument: {sorted(used - set(args))}")
+    if PLACEHOLDER.search(cmd[0]):
+        raise ConfigError(f"{where}: the program cannot be a placeholder")
+    prog = cmd[0]
+    if prog in allowed:
+        if len(cmd) < 2 or PLACEHOLDER.search(cmd[1]) or not _inside(cmd[1], base) or not (base / cmd[1]).is_file():
+            raise ConfigError(f"{where}: an interpreter may only run a script inside the operator folder")
+    elif "/" in prog:
+        if not _inside(prog, base) or not (base / prog).is_file():
+            raise ConfigError(f"{where}: {prog} is not a script inside the operator folder")
+    elif prog not in BUILTIN:
+        raise ConfigError(f"{where}: program '{prog}' is not a built-in read-only utility or in allowed_programs")
+    if prog in BUILTIN and raw["risk"] != "read":
+        raise ConfigError(f"{where}: built-in utilities are read-only; risk must be 'read'")
+    return Tool(name, str(raw.get("description", "")), raw["risk"], tuple(cmd), dict(args),
+                float(raw.get("timeout", DEFAULT_TIMEOUT)), bool(raw.get("base", False)), tuple(raw.get("env", ())))
+
+
+def load_tools(path: str | Path) -> dict[str, Tool]:
+    path = Path(path)
+    with open(path, "rb") as f:
+        data = tomllib.load(f)
+    allowed = frozenset(data.get("allowed_programs", []))
+    out: dict[str, Tool] = {}
+    for raw in data.get("tool", []):
+        t = parse_tool(raw, allowed, path.parent)
+        if t.name in out:
+            raise ConfigError(f"tools.toml: '{t.name}' is defined twice")
+        out[t.name] = t
+    return out
+
+
+def run_command(argv: list[str], *, cwd: Path, env: dict, timeout: float) -> tuple[str, bool]:
+    """Returns (output, ok). The whole process group is stopped on timeout or oversize output."""
+    try:
+        proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as exc:
+        return f"could not start {argv[0]}: {exc.strerror}", False
+    try:
+        out, _ = proc.communicate(timeout=max(0.1, timeout))
+    except subprocess.TimeoutExpired:
+        _kill(proc)
+        proc.communicate()  # collect what is left so the pipe closes
+        return f"stopped after {timeout:.0f}s", False
+    text = out[:MAX_OUTPUT].decode("utf-8", errors="replace")
+    if len(out) > MAX_OUTPUT:
+        text += "\n[output cut]"
+    if argv[0] == "grep" and proc.returncode == 1:  # grep's "no match" is an answer, not a failure
+        return text or "no matching lines", True
+    return text, proc.returncode == 0
+
+
+def _kill(proc: subprocess.Popen) -> None:
+    try:
+        if hasattr(os, "killpg"):
+            os.killpg(proc.pid, signal.SIGKILL)  # the tool and everything it started
+        else:
+            proc.kill()
+    except (ProcessLookupError, PermissionError):
+        pass
+    proc.wait()
+
+
+@dataclass
+class Registry:
+    """The tools of one run: the temperament's view of the operator's tools."""
+    tools: dict[str, Tool]
+    root: Path
+    temperament: Temperament
+    approve: Approver = deny_all
+    dry_run: bool = False  # change and probe calls are checked but not executed (improve, bench)
+    until: float | None = None  # monotonic deadline; no tool runs past it
+    on_call: Callable[[dict], None] = field(default=lambda rec: None)
+
+    def base(self) -> set[str]:
+        return {n for n, t in self.tools.items() if t.base}
+
+    def risks(self) -> dict[str, str]:
+        return {n: t.risk for n, t in self.tools.items()}
+
+    def schemas(self, names) -> list[dict]:
+        return [self.tools[n].schema() for n in sorted(names) if n in self.tools]
+
+    def call(self, name: str, args: dict, visible: frozenset[str]) -> tuple[str, str]:
+        """Returns (status, text). status: ok | failed | denied. Raises ToolError for a bad call."""
+        if name not in visible or name not in self.tools:
+            raise ToolError(f"no tool named '{name}' in this stage. Available: {', '.join(sorted(visible))}")
+        tool = self.tools[name]
+        argv = tool.argv(args)
+        how = self.temperament.approval_for(tool.risk)
+        if how == "ask" and not self.dry_run:
+            how = "auto" if self.approve(tool, args) else "deny"
+        record = {"tool": name, "args": args, "risk": tool.risk, "approval": how, "dry_run": self.dry_run}
+        if how == "deny":
+            self.on_call({**record, "status": "denied"})
+            return "denied", f"{name} was not approved. Recommend it under Next steps instead."
+        if self.dry_run and tool.risk != "read":
+            self.on_call({**record, "status": "dry_run"})
+            return "ok", f"[dry run] {name} passed every check and would have run: {' '.join(argv)}"
+        left = tool.timeout if self.until is None else min(tool.timeout, self.until - time.monotonic())
+        if left <= 0:
+            self.on_call({**record, "status": "failed"})
+            return "failed", "no time left in this run to start a tool"
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"}
+        env.update({k: os.environ[k] for k in tool.env if k in os.environ})
+        text, ok = run_command(argv, cwd=self.root, env=env, timeout=left)
+        self.on_call({**record, "status": "ok" if ok else "failed"})
+        return ("ok" if ok else "failed"), text
