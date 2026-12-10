@@ -212,6 +212,24 @@ Each design choice comes from published work on prompt and context optimisation:
 What this cannot promise: with 16 scenarios (12 training, 4 held out), gains are diagnostics, not proof. More
 scenarios per skill, more trials and repeated runs are what make them trustworthy.
 
+## Incident reports (0.5)
+
+`fletch report` follows the same rule as runs: code states facts, models write prose, code checks the prose.
+
+- **Facts, by code only.** Assets (cited tokens that `scope.toml` recognises, plus scope-checked arguments),
+  timeline (cited lines with ISO, syslog or common-log timestamps; syslog's missing year is labelled), indicators
+  from cited evidence, ATT&CK ids declared by the skills used, actions split into executed / checked but not
+  executed / recommended, each run's verification status, evidence hashes, and the audit chain.
+- **Narrative, drafted from a case file and checked.** The drafting model sees only the case file: incident fields,
+  the analyst's answered questions, the runs' final reports, the cited evidence lines and the facts above. Every
+  sentence or bullet must cite `[R#:E#]` or `[A:key]`; unknown ids, indicators absent from the evidence and answers,
+  and quotes absent from the cited record are problems. One repair turn; then the section is marked unverified.
+- **Human guidance.** Analyst answers appear verbatim and are citable; `--interactive` offers accept, redraft with
+  guidance, write your own, or skip for each section; `--no-model` writes no narrative at all. The Verification
+  section records which sections a model drafted, which an analyst accepted or wrote, and which are unverified.
+- **Structure.** The common questions of IR reporting (what happened and when, root cause and how it is known, what
+  was done and remains, lessons learned) and the detect / respond / recover phases of NIST SP 800-61r3.
+
 ## Roadmap
 
 | PR | Contents |
@@ -221,7 +239,8 @@ scenarios per skill, more trials and repeated runs are what make them trustworth
 | 0.3 | Bench: 16 scenarios with routing expectations, staged and static modes, the metrics above. Skills added for them: ssh-bruteforce, ransomware-llm, aspx-webshell, reverse-shell-relay. `<think>` stripping for Qwen3-style models. |
 | 4 | More skills (credential dumping, implants, tunnels, miners, supply chain, cloud) as decision flows, with a malicious case and benign twin each. Chained-incident scenarios; the free-swap comparison mode. |
 | 5 | Beacon. Per-skill deterministic validators (a check script a skill ships, run on recorded evidence). |
-| 0.4 (this) | Improver: reflective, itemized edits to skill notes, gated on training scenarios, held-out test split, rejected-edit buffer, leak checks, revert. |
+| 0.5 (this) | Incident report builder: case file, facts by code, cited drafts with checks, interactive guidance. |
+| 0.4 | Improver: reflective, itemized edits to skill notes, gated on training scenarios, held-out test split, rejected-edit buffer, leak checks, revert. |
 | 7 | Plugins and skill packs from GitHub, MCP over stdio. Optional OS sandbox per tool (bubblewrap). |
 | 8 | Unattended mode (rules may name a starting skill and a quiver), approval queue, canaries, storage, Lebel. |
 | later | Model tier per stage (a small model for triage, a larger one for procedures); resume a run from its last handoff; fenced-JSON text tool protocol; `doctor`. |

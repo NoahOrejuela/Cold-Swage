@@ -224,6 +224,39 @@ def cmd_improve(a) -> int:
     return 0
 
 
+def cmd_report(a) -> int:
+    from . import report
+    if a.action == "init":
+        out = Path(a.out or "case.toml")
+        if out.exists():
+            print(f"{out} already exists; nothing written", file=sys.stderr)
+            return 2
+        missing = [r for r in a.inputs if not Path(r).is_file()]
+        if missing:
+            print(f"no such run record: {', '.join(missing)}", file=sys.stderr)
+            return 2
+        out.write_text(report.init_case(a.inputs), encoding="utf-8")
+        print(f"Wrote {out}. Fill in what you know, then: fletch report build {out}")
+        return 0
+    if len(a.inputs) != 1:
+        print("report build takes one case file", file=sys.stderr)
+        return 2
+    op = config.load(a.operator)
+    model = None
+    if not a.no_model:
+        model = Model(os.environ.get("FLETCH_REPORT_BASE_URL", ""), os.environ.get("FLETCH_REPORT_MODEL", ""),
+                      os.environ.get("FLETCH_REPORT_API_KEY", ""))  # empty: falls back to FLETCH_BASE_URL / _MODEL
+    md, record = report.build(a.inputs[0], op, model=model, interactive=a.interactive, state=Path(a.state))
+    out = Path(a.out or Path(a.inputs[0]).with_suffix(".report.md"))
+    out.write_text(md, encoding="utf-8")
+    out.with_suffix(".json").write_text(json.dumps(record, indent=1, ensure_ascii=False), encoding="utf-8")
+    unverified = [report.SECTIONS[k][0] for k, d in record["drafts"].items() if d["gaps"]]
+    print(f"Wrote {out} and {out.with_suffix('.json')}.")
+    if unverified:
+        print(f"UNVERIFIED sections (see the report): {', '.join(unverified)}", file=sys.stderr)
+    return 4 if unverified else 0
+
+
 def cmd_audit(a) -> int:
     ok, msg = audit.verify(Path(a.state) / "audit.jsonl")
     print(msg)
@@ -269,6 +302,13 @@ def main(argv=None) -> int:
     s.add_argument("--dry-run", action="store_true", help="search and report, but write no notes.md")
     s.add_argument("--revert", default="", metavar="SKILL", help="restore a skill's notes before its last accepted edit")
     s.set_defaults(fn=cmd_improve)
+    s = sub.add_parser("report", help="build an incident report from run records: report init RUN..., report build CASE")
+    s.add_argument("action", choices=["init", "build"])
+    s.add_argument("inputs", nargs="+", help="init: run records (state/runs/*.json); build: the case file")
+    s.add_argument("--out", default="", help="init: case file (default case.toml); build: report (default CASE.report.md)")
+    s.add_argument("--no-model", action="store_true", help="no drafting: narrative sections are left for the analyst")
+    s.add_argument("--interactive", action="store_true", help="accept, redraft with guidance, or write each section")
+    s.set_defaults(fn=cmd_report)
     s = sub.add_parser("show", help="print a run record (state/runs or state/bench/runs) as a readable transcript")
     s.add_argument("record")
     s.set_defaults(fn=cmd_show)

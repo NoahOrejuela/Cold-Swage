@@ -5,8 +5,8 @@ behind an OpenAI-compatible server), built around a quiver of skills: each skill
 procedure, and a small core decides which skills a run may draw and enforces every boundary in code.
 
 Standard-library Python 3.11+, no dependencies. Status: **0.3.0**: the core, evidence verification, computed
-confidence, a second-model opinion, scope as code, a bench for measuring models, and an improver that edits skill
-notes against it. Beacon, the improver, plugins,
+confidence, a second-model opinion, scope as code, a bench for measuring models, an improver that edits skill
+notes against it, and an incident report builder. Beacon, the improver, plugins,
 unattended mode and Lebel come in later releases (see [DESIGN.md](DESIGN.md)).
 
 ## Quickstart
@@ -89,6 +89,30 @@ schemas), roughly 3,000 tokens, so give the server at least 8k tokens of context
 default; Fletch strips `<think>` blocks from replies, but thinking costs time on small hardware. To turn it off,
 pass what your server honours through `FLETCH_EXTRA_BODY`, for example
 `'{"chat_template_kwargs": {"enable_thinking": false}}'` for llama.cpp's `llama-server --jinja`, and compare both.
+
+## Incident reports
+
+`fletch report` turns one or more runs into an incident report (Markdown, plus a JSON record of how each part was
+made):
+
+```bash
+fletch report init state/runs/<run>.json [more runs...]   # writes case.toml: incident details + analyst questions
+# fill in case.toml: id, severity, status, detection, impact, actions people took, confirmed root cause, lessons
+fletch report build case.toml                             # a model drafts the narrative, code checks it
+fletch report build case.toml --interactive               # accept, redraft with your guidance, or write each section
+fletch report build case.toml --no-model                  # facts only; you write the narrative
+```
+
+Code builds everything factual: affected assets (recognised by `scope.toml`), a timeline from the cited log lines,
+indicators, ATT&CK techniques as the skills declare them, actions executed / checked but not executed / recommended,
+verification status, the audit-chain check, and an evidence appendix with each record's hash. A model drafts the
+executive summary, technical analysis, root cause and recommendations from those facts and your answers. Every
+statement must cite a record (`[R1:E3]`) or one of your answers (`[A:impact]`); an address, host or hash that is in
+no record or answer, or a quote that is not in the record it cites, is a problem. The model gets one turn to fix the
+problems listed; a section that still has any is marked **UNVERIFIED DRAFT** with them, and the command exits with 4.
+
+A stronger model can draft reports while a small one runs investigations: set `FLETCH_REPORT_BASE_URL`,
+`FLETCH_REPORT_MODEL` and `FLETCH_REPORT_API_KEY` (otherwise the main model is used).
 
 ## Improving skills
 
