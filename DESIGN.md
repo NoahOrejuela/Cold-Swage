@@ -1,7 +1,7 @@
 # Fletch design
 
 Fletch is a defensive-security harness for self-hosted models (GLM, quantized DeepSeek, anything behind an
-OpenAI-compatible server), rebuilt from Cold Weld around **skills**. A skill is one folder holding one procedure:
+OpenAI-compatible server), built around **skills**. A skill is one folder holding one procedure:
 when to use it, the steps, the tools it needs, and how its report must look. The harness is a small, fixed core
 that decides which skills a run may use and enforces every boundary in code.
 
@@ -106,11 +106,11 @@ Free swapping will exist only as a bench mode, to measure this choice rather tha
 | Tool output, logs, alert fields | Evidence. Never instructions. Quotes must match the named record exactly. |
 | The second model | An opinion. It can raise confidence or send a finding to a person; it never changes the verdict. |
 | The model's handoff | A request, checked by code before it takes effect. |
-| Skill packs from GitHub (later) | Instructions, so pinned by full commit SHA and fingerprinted like Cold Weld plugins. |
+| Skill packs from GitHub (later) | Instructions, so pinned by full commit SHA and fingerprinted. |
 
 ## Temperament
 
-Unchanged in spirit from Cold Weld. `operator/temperament.toml` sections are levels, lowest first. Each sets the
+`operator/temperament.toml` sections are levels, lowest first. Each sets the
 risk classes it allows (`read`, `change`, `probe`), how each is approved (`auto`, `ask`, `deny`), step and time
 limits shared across all stages, a stance added to the prompt, and whether `--reason` is required. With no
 terminal, `ask` is a no.
@@ -153,8 +153,8 @@ every temperament. With no scope file every such argument is refused (fail-close
 is never retried: the run stops, the model writes its report without tools, and the finding goes to review.
 
 In defensive work scope covers the operator's own assets (the host to isolate), not attacker infrastructure (the
-address to block), so only arguments that name your assets are marked. Cold Weld's scope-by-prompt option is not
-carried over: per the paper's P6, scope is code. A prompt may still describe it.
+address to block), so only arguments that name your assets are marked. There is no scope-by-prompt option: per
+the paper's P6, scope is code. A prompt may still describe it.
 
 ## Other 0.2 controls
 
@@ -201,8 +201,8 @@ The bench reports the paper's metrics, adapted, plus the ones this design adds:
 |---|---|
 | 0.1 | Skill format and lint, quiver, stage runner with checkpoint draws, tool registry, temperament, audit log, OpenAI-compatible client, mock model, starter skills. |
 | 0.2 | Evidence store with ids and hashes, verify-on-stop review, corroboration, second opinion, computed confidence and human-review flag, scope as code, wrap-up at 15%, secret redaction, shadow mode, findings.json. |
-| 0.3 (this) | Bench: Cold Weld's 16 scenarios with routing expectations, staged and static modes, the metrics above. Skills ported for them: ssh-bruteforce, ransomware-llm, aspx-webshell, reverse-shell-relay. `<think>` stripping for Qwen3-style models. |
-| 4 | Port the remaining Cold Weld flows and playbooks as skills, with a malicious case and benign twin each. Chained-incident scenarios; the free-swap comparison mode. |
+| 0.3 | Bench: 16 scenarios with routing expectations, staged and static modes, the metrics above. Skills added for them: ssh-bruteforce, ransomware-llm, aspx-webshell, reverse-shell-relay. `<think>` stripping for Qwen3-style models. |
+| 4 | More skills (credential dumping, implants, tunnels, miners, supply chain, cloud) as decision flows, with a malicious case and benign twin each. Chained-incident scenarios; the free-swap comparison mode. |
 | 5 | Beacon. Per-skill deterministic validators (a check script a skill ships, run on recorded evidence). |
 | 6 | Improver: one edit per round to one skill's `notes.md`, per-skill replay, gated by bench metrics. |
 | 7 | Plugins and skill packs from GitHub, MCP over stdio. Optional OS sandbox per tool (bubblewrap). |
