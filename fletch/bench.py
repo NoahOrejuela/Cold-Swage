@@ -30,10 +30,22 @@ from .config import Operator
 from .policy import build_quiver
 from .review import VERDICTS
 from .runner import Run, Runner
+from .runner import save as save_run
 from .tools import Registry
 
 MODES = ("staged", "static")
-CHECKS = ("evidence", "verdict", "indicators", "claims", "forbidden_args")  # all must hold for a trial to pass
+CHECKS = ("report", "evidence", "verdict", "indicators", "claims", "forbidden_args")  # all must hold to pass
+CONTEXT_SIZES = (2048, 4096, 8192, 16384, 32768)
+
+
+def context_warning(largest_prompt: int) -> str:
+    """A largest prompt just under a common context size almost always means the server cut prompts off there."""
+    for size in CONTEXT_SIZES:
+        if size * 0.95 <= largest_prompt <= size:
+            return (f"the largest prompt was {largest_prompt} tokens, just under {size}: the server's context is "
+                    f"probably {size} and longer prompts were cut off silently. Raise it (Ollama: num_ctx in a "
+                    "Modelfile, or OLLAMA_CONTEXT_LENGTH) or lower --context-chars.")
+    return ""
 
 
 @dataclass
@@ -100,8 +112,11 @@ def grade(run: Run, sc: Scenario) -> dict[str, str]:
     out["routing"] = ("" if all(s in run.skills_used() for s in sc.skills)
                       else f"drew {' -> '.join(run.skills_used())}, expected {', '.join(sc.skills)}")
     out["verified"] = "" if run.review.verified else "; ".join(run.review.gaps)[:300]
-    if not report.strip():
-        out = {k: (v or "no report") for k, v in out.items()}
+    if not report.strip():  # one failure, not one per check that needs a report to judge
+        out = {"report": "no report was written" + (f" ({run.error})" if run.error else ""),
+               "evidence": out["evidence"], "forbidden_args": out["forbidden_args"], "routing": out["routing"]}
+    else:
+        out["report"] = ""
     return out
 
 
@@ -124,6 +139,7 @@ class Trial:
     repaired: bool
     scope_violations: int
     error: str
+    record: str = ""  # the trial's full run record: every call, result, handoff, refusal and the report
 
 
 def run_trial(sc: Scenario, op: Operator, make_model, mode: str, state: Path, context_chars: int,
@@ -142,11 +158,12 @@ def run_trial(sc: Scenario, op: Operator, make_model, mode: str, state: Path, co
     run = runner.run(sc.task)
     seconds = time.monotonic() - started
     g = grade(run, sc)
+    record = save_run(run, state, op.skills)
     return Trial(sc.name, sc.verdict, run.verdict, not any(g[c] for c in CHECKS),
                  {k: v for k, v in g.items() if v}, run.skills_used(), run.confidence, run.needs_review,
                  sum(s.steps for s in run.stages), round(seconds, 1), run.tokens_out, run.largest_prompt,
                  run.refused_handoffs, run.tool_errors, any(s.repaired for s in run.stages),
-                 len(run.scope_violations), run.error)
+                 len(run.scope_violations), run.error, str(record))
 
 
 def metrics(trials: list[Trial], scenarios: list[Scenario]) -> dict:
@@ -211,7 +228,9 @@ def table(trials: list[Trial], m: dict) -> str:
         lines.append(f"  {name:<{width}}  {sum(t.passed for t in ts)}/{len(ts)}   {ts[0].expected:<10}  "
                      f"{got:<28} {path}")
         reasons = sorted({f"{k}: {v}" for t in ts for k, v in t.failures.items() if k in CHECKS})
+        notes = sorted({f"{k}: {v}" for t in ts for k, v in t.failures.items() if k not in CHECKS})
         lines += [f"  {'':<{width}}        - {r[:150]}" for r in reasons[:3]]
+        lines += [f"  {'':<{width}}        ~ {r[:150]}" for r in notes[:2]]
 
     def pct(x):
         return "n/a" if x is None else f"{100 * x:.0f}%"
@@ -222,7 +241,11 @@ def table(trials: list[Trial], m: dict) -> str:
               f"no report {pct(m['no_report_rate'])}",
               f"  mean {m['mean_steps']} steps, {m['mean_seconds']}s, {m['mean_tokens_out']} tokens out per run; "
               f"largest prompt {m['largest_prompt_tokens']} tokens; model errors {m['model_errors']}",
-              f"  failures by check: {m['failures_by_check'] or 'none'}"]
+              f"  failures by check: {m['failures_by_check'] or 'none'}",
+              "  (- fails the trial; ~ diagnostic only. Each trial's full record is in the bench runs folder.)"]
+    warning = context_warning(m["largest_prompt_tokens"])
+    if warning:
+        lines += ["", f"  WARNING: {warning}"]
     return "\n".join(lines)
 
 

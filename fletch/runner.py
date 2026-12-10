@@ -260,6 +260,8 @@ class Runner:
             self.steps_left -= 1
             stage.steps += 1
             messages.append(reply.message())
+            if reply.calls and reply.text.strip():  # what the model said alongside its calls, for the record
+                stage.events.append({"kind": "text", "text": reply.text.strip()[:2000]})
             if not reply.calls:
                 if not reply.text.strip():
                     stage.events.append({"kind": "bad", "text": "empty reply"})
@@ -269,7 +271,7 @@ class Runner:
                 rev = review(reply.text, skill, run.evidence, run.task)
                 if rev.gaps and not stage.repaired and self.steps_left > 0 and time.monotonic() < deadline:
                     stage.repaired = True  # verify-on-stop: one turn to fix exactly what is listed
-                    stage.events.append({"kind": "gaps", "gaps": rev.gaps})
+                    stage.events.append({"kind": "gaps", "gaps": rev.gaps, "report": reply.text.strip()[:4000]})
                     self.log("report_gaps", skill=skill.name, gaps=rev.gaps)
                     messages.append({"role": "user", "content": gaps_note(rev)})
                     continue
