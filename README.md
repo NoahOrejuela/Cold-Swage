@@ -27,6 +27,22 @@ export FLETCH_VERIFY_BASE_URL=http://localhost:8001/v1 FLETCH_VERIFY_MODEL=<seco
 fletch audit verify
 ```
 
+### Windows
+
+Fletch runs natively on Windows (PowerShell), Linux and macOS; the starter tools are plain Python. In PowerShell:
+
+```powershell
+pip install -e .
+python -m fletch init              # `python -m fletch` works wherever `fletch` does
+$env:FLETCH_BASE_URL = "http://localhost:11434/v1"
+$env:FLETCH_MODEL = "qwen3:1.7b"
+python -m fletch bench --trials 3 --context-chars 24000
+```
+
+With a per-user install (`pip` says "Defaulting to user installation"), the `fletch` command lands in a Scripts folder
+that is not on PATH: use `python -m fletch`, or add the folder that
+`python -c "import sysconfig; print(sysconfig.get_path('scripts', 'nt_user'))"` prints to your PATH.
+
 `python -m unittest discover -s tests` runs the tests. Exit codes: 0 done, 1 not done, 2 a mistake in what you gave
 it or in a config file, 3 the model server failed, 4 done but the finding needs human review, 130 interrupted.
 

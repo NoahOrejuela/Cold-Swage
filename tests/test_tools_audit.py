@@ -1,4 +1,5 @@
 import json
+import os
 import time
 import unittest
 
@@ -27,12 +28,12 @@ class Arguments(OperatorCase):
 
     def test_null_means_default(self):
         self.assertEqual(self.read.argv({"file": "a.log", "lines": None}),
-                         ["tail", "-n", "200", "sample_logs/a.log"])
+                         ["python", "scripts/logs.py", "tail", "200", "sample_logs/a.log"])
 
     def test_grep_no_match_is_an_answer(self):
         status, text, _ = self.reg.call("search_logs", {"pattern": "zzzz-none", "file": "inventory.log"},
                                         frozenset({"search_logs"}))
-        self.assertEqual((status, text), ("ok", "no matching lines"))
+        self.assertEqual((status, text.strip()), ("ok", "no matching lines"))
 
     def test_dry_run_checks_but_does_not_execute(self):
         self.reg.dry_run = True
@@ -42,10 +43,22 @@ class Arguments(OperatorCase):
         with self.assertRaises(ToolError):
             self.reg.call("isolate_host", {"host": "wks07;reboot"}, frozenset({"isolate_host"}))
 
+    def test_python_means_the_running_interpreter(self):
+        import sys
+        captured = {}
+        import fletch.tools as ft
+        real = ft.run_command
+        ft.run_command = lambda argv, **kw: (captured.setdefault("argv", argv), ("ok", True))[1]
+        try:
+            self.reg.call("read_log", {"file": "inventory.log"}, frozenset({"read_log"}))
+        finally:
+            ft.run_command = real
+        self.assertEqual(captured["argv"][0], sys.executable)
+
     def test_timeout_stops_the_tool(self):
         (self.root / "scripts" / "slow.py").write_text("import time\ntime.sleep(30)\n")
-        t = parse_tool({"name": "slow", "risk": "read", "command": ["python3", "scripts/slow.py"], "timeout": 1},
-                       frozenset({"python3"}), self.root)
+        t = parse_tool({"name": "slow", "risk": "read", "command": ["python", "scripts/slow.py"], "timeout": 1},
+                       frozenset({"python"}), self.root)
         self.reg.tools["slow"] = t
         started = time.monotonic()
         status, text, _ = self.reg.call("slow", {}, frozenset({"slow"}))
@@ -56,17 +69,17 @@ class Arguments(OperatorCase):
 class Config(OperatorCase):
     def tool(self, **kw):
         raw = {"name": "t", "risk": "read", "command": ["tail", "x"], **kw}
-        return parse_tool(raw, frozenset({"python3"}), self.root)
+        return parse_tool(raw, frozenset({"python"}), self.root)
 
     def test_program_rules(self):
-        bad = [dict(command=["bash", "-c", "x"]), dict(command=["python3", "-c", "print(1)"]),
-               dict(command=["python3", "../outside.py"]), dict(command=["{prog}", "x"], args={"prog": {"type": "string"}}),
+        bad = [dict(command=["bash", "-c", "x"]), dict(command=["python", "-c", "print(1)"]),
+               dict(command=["python", "../outside.py"]), dict(command=["{prog}", "x"], args={"prog": {"type": "string"}}),
                dict(command=["tail", "{missing}"]), dict(risk="change"), dict(risk="root"),
                dict(name="Bad Name"), dict(surprise=1)]
         for kw in bad:
             with self.subTest(kw=kw), self.assertRaises(ConfigError):
                 self.tool(**kw)
-        self.assertEqual(self.tool(command=["python3", "scripts/respond.py"], risk="change").risk, "change")
+        self.assertEqual(self.tool(command=["python", "scripts/respond.py"], risk="change").risk, "change")
 
     def test_duplicate_tool(self):
         text = (self.root / "tools.toml").read_text()
@@ -82,7 +95,8 @@ class AuditChain(OperatorCase):
         for i in range(4):
             a.write("tool", n=i, args={"x": [1, 2]})
         self.assertTrue(verify(log)[0])
-        self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+        if os.name != "nt":  # Windows has no owner-only mode bits; the file is still created there
+            self.assertEqual(log.stat().st_mode & 0o777, 0o600)
         lines = log.read_text().splitlines()
 
         edited = json.loads(lines[1])

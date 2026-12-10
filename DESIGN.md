@@ -15,7 +15,7 @@ A fletcher makes arrows. Skills are the arrows; the operator fills the quiver; t
    where the model's choice changes what it can do is checked by code against limits the operator set.
 3. **Small prompts for small models.** A stage carries the core rules and one skill, not every procedure.
 4. **Deterministic checks, no model judge.** Grounding, required sections, checkpoint rules: all plain code.
-5. **Standard library only.** Python 3.11+, vendorable into air-gapped environments.
+5. **Standard library only.** Python 3.11+, vendorable into air-gapped environments, on Windows, Linux and macOS.
 
 ## Skills
 

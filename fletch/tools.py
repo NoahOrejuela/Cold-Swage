@@ -7,6 +7,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import time
 import tomllib
 from dataclasses import dataclass, field
@@ -16,6 +17,7 @@ from typing import Callable
 from .policy import RISKS, Temperament
 from .scope import Scope, ScopeViolation
 
+PYTHON = frozenset({"python", "python3", "py"})  # always run as the interpreter running Fletch (sys.executable)
 BUILTIN = frozenset({"tail", "head", "grep", "cat", "wc", "dig", "sort", "uniq"})  # read-only utilities
 PLACEHOLDER = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
 MAX_OUTPUT = 4_000_000  # bytes read from a tool before it is stopped
@@ -185,9 +187,10 @@ def _kill(proc: subprocess.Popen) -> None:
     try:
         if hasattr(os, "killpg"):
             os.killpg(proc.pid, signal.SIGKILL)  # the tool and everything it started
-        else:
+        else:  # Windows: taskkill /T stops the tool's child processes too
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=10)
             proc.kill()
-    except (ProcessLookupError, PermissionError):
+    except (ProcessLookupError, PermissionError, OSError, subprocess.SubprocessError):
         pass
     proc.wait()
 
@@ -255,7 +258,13 @@ class Registry:
         if left <= 0:
             self.on_call({**record, "status": "failed"})
             return "failed", "no time left in this run to start a tool", argv
-        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"}
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
+               "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+        if os.name == "nt":  # Windows programs, Python included, fail to start without these
+            env.update({k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "COMSPEC", "PATHEXT")
+                        if k in os.environ})
+        if argv[0] in PYTHON:
+            argv = [sys.executable, *argv[1:]]
         secrets = {k: os.environ[k] for k in tool.env if k in os.environ}
         env.update(secrets)
         text, ok = run_command(argv, cwd=self.root, env=env, timeout=left)
