@@ -8,7 +8,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from cold_swage.cli import main
+from fletch.cli import main
 
 from helpers import CONNECT, REPORT, REVSHELL, OperatorCase
 
@@ -58,7 +58,7 @@ class EndToEnd(OperatorCase):
     def test_run_against_a_server(self):
         srv = Server(SCRIPT)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
-        env = {"COLD_SWAGE_BASE_URL": f"http://127.0.0.1:{srv.server_port}/v1", "COLD_SWAGE_MODEL": "test-model"}
+        env = {"FLETCH_BASE_URL": f"http://127.0.0.1:{srv.server_port}/v1", "FLETCH_MODEL": "test-model"}
         old = {k: os.environ.get(k) for k in env}
         os.environ.update(env)
         try:

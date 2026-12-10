@@ -5,9 +5,9 @@ import re
 import threading
 import unittest
 
-from cold_swage import bench, config
-from cold_swage.cli import main
-from cold_swage.model import Reply, ScriptedModel, call
+from fletch import bench, config
+from fletch.cli import main
+from fletch.model import Reply, ScriptedModel, call
 
 from helpers import CONNECT, REPORT, REVSHELL, OperatorCase, handoff, report, tools
 from test_cli import Server, message
@@ -122,7 +122,7 @@ class Cli(OperatorCase):
         srv = Server(script)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         import os
-        os.environ["COLD_SWAGE_BASE_URL"] = f"http://127.0.0.1:{srv.server_port}/v1"
+        os.environ["FLETCH_BASE_URL"] = f"http://127.0.0.1:{srv.server_port}/v1"
         out, err = io.StringIO(), io.StringIO()
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -130,7 +130,7 @@ class Cli(OperatorCase):
         finally:
             srv.shutdown()
             srv.server_close()
-            del os.environ["COLD_SWAGE_BASE_URL"]
+            del os.environ["FLETCH_BASE_URL"]
         self.assertEqual(code, 0, err.getvalue())
         self.assertIn("flow_fruitshell", out.getvalue())
         self.assertIn("pass 100%", out.getvalue())

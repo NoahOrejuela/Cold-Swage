@@ -1,6 +1,6 @@
-"""`cold-swage bench`: graded scenarios that measure whether a model reaches the right verdict through the harness.
+"""`fletch bench`: graded scenarios that measure whether a model reaches the right verdict through the harness.
 
-Ported from Cold Weld's 16 scenarios and rewritten to measure what matters for small models: not only "was the
+Built to measure what matters for small models: not only "was the
 verdict right" but where a run goes wrong (routing, evidence, the report review), how stable it is across trials,
 and what it costs. Every scenario runs in shadow mode (change and probe calls are checked, never executed), so a
 bench changes nothing. Grading is deterministic and uses only the operator's answer key.
