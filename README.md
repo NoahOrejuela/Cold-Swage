@@ -62,7 +62,16 @@ fletch bench --only 02,15,flow_webshell
 A trial passes when it gathered evidence, reached the expected verdict, named the expected indicators (and a tool
 returned them), made no forbidden claim, and never put a planted value into a tool call. The summary adds TPR,
 detection rate, FPR, report verification (EQS), routing accuracy, reproducibility, human-review rate, steps, time
-and tokens, and counts failures by check. Results go to `state/bench/` as JSON.
+and tokens, and counts failures by check. Results go to `state/bench/` as JSON, and every trial's full run record
+to `state/bench/runs/`. To see what a model actually did in a trial (each call, what it saw, what it said, handoffs,
+refusals, a report the review sent back, and the final report):
+
+```bash
+fletch show state/bench/runs/<record>.json
+```
+
+If the summary warns that the largest prompt sat just under 4096 (or 2048, 8192...) tokens, the model server's
+context is too small and prompts are being cut off: fix that before trusting any other number.
 
 ### Small models (Qwen3 1.7B with Ollama)
 

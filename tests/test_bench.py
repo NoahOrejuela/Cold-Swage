@@ -140,3 +140,33 @@ class Cli(OperatorCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Diagnostics(OperatorCase):
+    def test_trial_record_is_saved_and_readable(self):
+        op = config.load(self.root)
+        sc = next(s for s in bench.load_scenarios(self.root / "benchmarks", op.skills) if s.name == "flow_fruitshell")
+        sloppy = report(REPORT.replace("[E1] ", ""))
+        model = ScriptedModel([Reply("Reading the log first.", [call("read_log", file="wks07_revshell.log")]),
+                               sloppy, sloppy])
+        t = bench.run_trial(sc, op, lambda: model, "staged", self.state, 48_000)
+        self.assertTrue(t.record.endswith(".json"))
+        from fletch.cli import show
+        text = show(json.loads(open(t.record, encoding="utf-8").read()))
+        for expected in ("== stage 1: triage", "call   read_log", "said   Reading the log first.",
+                         "report rejected by review", "names no record", "== final report"):
+            self.assertIn(expected, text)
+
+    def test_no_report_is_one_failure(self):
+        op = config.load(self.root)
+        sc = next(s for s in bench.load_scenarios(self.root / "benchmarks", op.skills) if s.name == "flow_fruitshell")
+        empty = [Reply("", [call("read_log", i, file="wks07_revshell.log")]) for i in range(25)]
+        t = bench.run_trial(sc, op, lambda: ScriptedModel(empty + [Reply("")]), "staged", self.state, 48_000)
+        self.assertIn("report", t.failures)
+        self.assertNotIn("claims", t.failures)
+        self.assertNotIn("verdict", t.failures)
+
+    def test_truncation_warning(self):
+        self.assertIn("just under 4096", bench.context_warning(4088))
+        self.assertEqual(bench.context_warning(4671), "")
+        self.assertEqual(bench.context_warning(3000), "")

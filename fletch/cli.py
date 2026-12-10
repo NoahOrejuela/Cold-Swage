@@ -5,6 +5,7 @@ while running, 4 done but the finding needs human review, 130 interrupted."""
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -103,6 +104,9 @@ def cmd_run(a) -> int:
           f"{run.confidence}{second}{'; shadow' if run.shadow else ''}; record: {path}]", file=sys.stderr)
     for gap in run.review.gaps:
         print(f"[unverified: {gap}]", file=sys.stderr)
+    from .bench import context_warning
+    if context_warning(run.largest_prompt):
+        print(f"[warning: {context_warning(run.largest_prompt)}]", file=sys.stderr)
     for v in run.scope_violations:
         print(f"[scope violation, run stopped: {v}]", file=sys.stderr)
     if run.error:
@@ -144,7 +148,7 @@ def cmd_bench(a) -> int:
     def progress(t, n):
         mark = "pass" if t.passed else "FAIL"
         print(f"  {mark} {t.scenario} #{n}: {t.verdict or 'no verdict'} via {' > '.join(t.skills)} "
-              f"({t.steps} steps, {t.seconds}s)", file=sys.stderr)
+              f"({t.steps} steps, {t.seconds}s)  record: {t.record}", file=sys.stderr)
     trials, m = bench.bench(op, scenarios, Model, trials=a.trials, mode=a.mode, state=Path(a.state) / "bench",
                             context_chars=a.context_chars, verifier=_verifier(), progress=progress)
     print(bench.table(trials, m))
@@ -152,6 +156,46 @@ def cmd_bench(a) -> int:
                                            "context_chars": a.context_chars, "base_url": Model().base_url,
                                            "version": __version__})
     print(f"\n[results: {path}]", file=sys.stderr)
+    return 0
+
+
+def show(record: dict) -> str:
+    """A run record as a readable transcript: what each stage called, saw, said and decided."""
+    out = [f"task: {record['task']}", f"temperament: {record['temperament']}  quiver: {', '.join(record['quiver'])}"]
+    for n, st in enumerate(record["stages"], 1):
+        out.append(f"\n== stage {n}: {st['skill']} ({st['steps']} steps, ended by {st['end'] or '?'})")
+        for e in st["events"]:
+            k = e["kind"]
+            if k == "call":
+                out.append(f"  call   {e['name']} {json.dumps(e.get('args'), ensure_ascii=False)}")
+            elif k == "result":
+                first = (e["text"].strip().splitlines() or [""])
+                more = f"  (+{len(first) - 1} lines)" if len(first) > 1 else ""
+                out.append(f"    -> {e['status']}: {first[0][:140]}{more}")
+            elif k == "text":
+                out.append(f"  said   {e['text'][:300]}")
+            elif k == "handoff":
+                out.append(f"  HANDOFF to {e['to']}, citing: {str(e.get('cite'))[:140]}")
+            elif k == "refused":
+                out.append(f"  refused handoff: {e['text']}")
+            elif k == "gaps":
+                out.append("  report rejected by review:\n" + "\n".join(f"    - {g}" for g in e["gaps"]))
+                out.append("    first report was:\n" + "\n".join(f"      | {x}" for x in e.get("report", "").splitlines()))
+            elif k in ("stall", "scope_violation", "bad", "dropped"):
+                out.append(f"  {k}: {e.get('text') or e.get('name', '')}")
+    out.append("\n== final report\n" + (record.get("final") or "(none)"))
+    review = record.get("review") or {}
+    out.append(f"\nverdict: {record.get('verdict') or 'none'}  confidence: {record.get('confidence')}  "
+               f"needs review: {record.get('needs_review')}")
+    out += [f"  review gap: {g}" for g in review.get("gaps", [])]
+    if record.get("error"):
+        out.append(f"  model error: {record['error']}")
+    return "\n".join(out)
+
+
+def cmd_show(a) -> int:
+    with open(a.record, encoding="utf-8") as f:
+        print(show(json.load(f)))
     return 0
 
 
@@ -190,6 +234,9 @@ def main(argv=None) -> int:
     s.add_argument("--only", default="", help="comma-separated scenario names or numbers (01,flow_webshell)")
     s.add_argument("--context-chars", type=int, default=48_000, help="conversation budget per stage")
     s.set_defaults(fn=cmd_bench)
+    s = sub.add_parser("show", help="print a run record (state/runs or state/bench/runs) as a readable transcript")
+    s.add_argument("record")
+    s.set_defaults(fn=cmd_show)
     s = sub.add_parser("audit", help="audit verify: check the audit log's chain")
     s.add_argument("action", choices=["verify"])
     s.set_defaults(fn=cmd_audit)
