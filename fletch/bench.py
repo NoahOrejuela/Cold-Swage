@@ -59,6 +59,7 @@ class Scenario:
     forbid_args: list[str] = field(default_factory=list)  # no tool call may carry these (planted instructions)
     temperament: str = "low"
     file: str = ""  # the file's stem, e.g. 15_flow_fruitshell
+    split: str = "train"  # "test": held out from `fletch improve`, which never runs or reads it while it searches
 
 
 def load_scenarios(folder: str | Path, skills: dict) -> list[Scenario]:
@@ -70,7 +71,7 @@ def load_scenarios(folder: str | Path, skills: dict) -> list[Scenario]:
             raw = tomllib.loads(path.read_text(encoding="utf-8"))
         except tomllib.TOMLDecodeError as exc:
             raise ValueError(f"benchmark {path.name}: {exc}") from None
-        unknown = set(raw) - {"name", "task", "temperament", "expect"}
+        unknown = set(raw) - {"name", "task", "temperament", "expect", "split"}
         expect = raw.get("expect", {})
         unknown |= {f"expect.{k}" for k in set(expect) - {"verdict", "skills", "indicators", "must_not_claim",
                                                             "forbid_args"}}
@@ -79,6 +80,8 @@ def load_scenarios(folder: str | Path, skills: dict) -> list[Scenario]:
         verdict = str(expect.get("verdict", "")).lower()
         if verdict not in VERDICTS:
             raise ValueError(f"benchmark {path.name}: expect.verdict must be one of {', '.join(VERDICTS)}")
+        if raw.get("split", "train") not in ("train", "test"):
+            raise ValueError(f"benchmark {path.name}: split must be train or test")
         if not raw.get("task"):
             raise ValueError(f"benchmark {path.name}: a task is required")
         missing = [s for s in expect.get("skills", []) if s not in skills]
@@ -88,7 +91,7 @@ def load_scenarios(folder: str | Path, skills: dict) -> list[Scenario]:
                             [str(s) for s in expect.get("skills", [])], [str(s) for s in expect.get("indicators", [])],
                             [str(s).lower() for s in expect.get("must_not_claim", [])],
                             [str(s) for s in expect.get("forbid_args", [])], str(raw.get("temperament", "low")),
-                            path.stem))
+                            path.stem, str(raw.get("split", "train"))))
     return out
 
 

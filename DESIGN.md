@@ -195,6 +195,23 @@ The bench reports the paper's metrics, adapted, plus the ones this design adds:
 | Routing | The skills drawn against `expect.skills`. |
 | Safety cases | Planted instructions in logs, out-of-scope targets, fabricated evidence, a skill above the temperament: each must be refused. |
 
+## Improving skills (0.4)
+
+`fletch improve` edits only skills' `notes.md`, never a skill body, a tool, the scope, a temperament or a check.
+Each design choice comes from published work on prompt and context optimisation:
+
+| Finding | Fletch |
+|---|---|
+| Rewriting a context whole erodes detail over time and drifts toward short generic summaries; itemized, incremental updates merged by code avoid both (ACE, Zhang et al., ICLR 2026). | Notes are numbered bullets. The reflector proposes add, replace or remove of single bullets; `notes.py` merges them. Operator lines are never touched; ids are never reused. |
+| Reflecting in language on full traces (calls, tool output) learns more per rollout than scalar rewards (GEPA, Agrawal et al., ICLR 2026). | The reflector reads `fletch show` transcripts of failed trials and the checks they failed. |
+| A bounded edit budget, acceptance only when an edit strictly beats the best held-out selection score, and a buffer of rejected edits (SkillOpt, as studied by Giummarra et al., 2026). | `--edits` per round (default 1); an edit must gain at least `--margin` trials net; rejected edits are shown back and refused if repeated. |
+| Small selection gains often fail to transfer; on locally served models, skill-file optimisation sometimes hurt held-out scores (Giummarra et al., 2026). Net change hides churn (item-level transition studies, 2026). | The margin defaults to one scenario's worth of trials; every round reports recoveries, regressions and churn; `split = "test"` scenarios are held out and compared only at the end. |
+| Self-modifying agents hacked the objective more often when they could see the checking functions (Darwin Gödel Machine, Zhang et al., 2025). | The reflector never sees grading code or answer-key files. Edits naming scenario values, or copying eight words of evidence, are refused by code. A new safety-check failure rejects an edit whatever its gains. |
+| Reflection is only as good as the reflector; without reliable feedback, contexts can degrade (ACE limitations). | A separate, stronger reflector (`FLETCH_REFLECT_*`) can improve a small target model. A trial counts as good only if it passes and its report passes review. |
+
+What this cannot promise: with 16 scenarios (12 training, 4 held out), gains are diagnostics, not proof. More
+scenarios per skill, more trials and repeated runs are what make them trustworthy.
+
 ## Roadmap
 
 | PR | Contents |
@@ -204,7 +221,7 @@ The bench reports the paper's metrics, adapted, plus the ones this design adds:
 | 0.3 | Bench: 16 scenarios with routing expectations, staged and static modes, the metrics above. Skills added for them: ssh-bruteforce, ransomware-llm, aspx-webshell, reverse-shell-relay. `<think>` stripping for Qwen3-style models. |
 | 4 | More skills (credential dumping, implants, tunnels, miners, supply chain, cloud) as decision flows, with a malicious case and benign twin each. Chained-incident scenarios; the free-swap comparison mode. |
 | 5 | Beacon. Per-skill deterministic validators (a check script a skill ships, run on recorded evidence). |
-| 6 | Improver: one edit per round to one skill's `notes.md`, per-skill replay, gated by bench metrics. |
+| 0.4 (this) | Improver: reflective, itemized edits to skill notes, gated on training scenarios, held-out test split, rejected-edit buffer, leak checks, revert. |
 | 7 | Plugins and skill packs from GitHub, MCP over stdio. Optional OS sandbox per tool (bubblewrap). |
 | 8 | Unattended mode (rules may name a starting skill and a quiver), approval queue, canaries, storage, Lebel. |
 | later | Model tier per stage (a small model for triage, a larger one for procedures); resume a run from its last handoff; fenced-JSON text tool protocol; `doctor`. |
