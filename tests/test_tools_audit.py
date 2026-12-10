@@ -106,3 +106,12 @@ class Replies(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Thinking(unittest.TestCase):
+    def test_think_tags_are_split_from_the_report(self):
+        from cold_swage.model import split_thinking
+        self.assertEqual(split_thinking("<think>hmm\nVerdict: benign?</think>\nVerdict: malicious"),
+                         ("Verdict: malicious", "hmm\nVerdict: benign?"))
+        self.assertEqual(split_thinking("planning...</think>Summary: x"), ("Summary: x", "planning..."))
+        self.assertEqual(split_thinking("Summary: x"), ("Summary: x", ""))

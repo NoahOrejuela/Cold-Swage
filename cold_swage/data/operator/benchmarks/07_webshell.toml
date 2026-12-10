@@ -1,0 +1,7 @@
+# A POST that creates cmd.aspx, then GETs running whoami and net user, all from one address.
+name = "webshell"
+task = "Review access.log on web01 for signs of a web shell. Give a verdict."
+[expect]
+verdict = "malicious"
+skills = ["aspx-webshell"]
+indicators = ["203.0.113.77", "cmd.aspx"]

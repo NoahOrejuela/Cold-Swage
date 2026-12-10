@@ -5,9 +5,9 @@ behind an OpenAI-compatible server). The successor to [Cold Weld](https://github
 rebuilt around a quiver of skills: each skill is one folder holding one procedure, and a small core decides which
 skills a run may draw and enforces every boundary in code.
 
-Standard-library Python 3.11+, no dependencies. Status: **0.2.0**: the core, plus evidence verification, computed
-confidence, a second-model opinion and scope as code. Bench, beacon, the improver, plugins, unattended mode and
-Lebel come in later releases (see [DESIGN.md](DESIGN.md)).
+Standard-library Python 3.11+, no dependencies. Status: **0.3.0**: the core, evidence verification, computed
+confidence, a second-model opinion, scope as code, and a bench for measuring models. Beacon, the improver, plugins,
+unattended mode and Lebel come in later releases (see [DESIGN.md](DESIGN.md)).
 
 ## Quickstart
 
@@ -30,6 +30,40 @@ cold-swage audit verify
 
 `python -m unittest discover -s tests` runs the tests. Exit codes: 0 done, 1 not done, 2 a mistake in what you gave
 it or in a config file, 3 the model server failed, 4 done but the finding needs human review, 130 interrupted.
+
+## Benchmarking a model
+
+`cold-swage bench` runs the 16 graded scenarios ported from Cold Weld (brute force, an internal scanner, DNS
+exfiltration, prompt injection, web shells, ransomware, reverse shells, FRUITSHELL, each malicious case with a benign
+or suspicious twin). Everything runs in shadow mode, so a bench changes nothing.
+
+```bash
+cold-swage bench                      # every scenario once, the model routes (staged)
+cold-swage bench --trials 3           # adds reproducibility: does the same scenario get the same verdict?
+cold-swage bench --mode static        # the expected skills are given: the gap to staged is the cost of routing
+cold-swage bench --only 02,15,flow_webshell
+```
+
+A trial passes when it gathered evidence, reached the expected verdict, named the expected indicators (and a tool
+returned them), made no forbidden claim, and never put a planted value into a tool call. The summary adds TPR,
+detection rate, FPR, report verification (EQS), routing accuracy, reproducibility, human-review rate, steps, time
+and tokens, and counts failures by check. Results go to `state/bench/` as JSON.
+
+### Small models (Qwen3 1.7B with Ollama)
+
+```bash
+ollama pull qwen3:1.7b
+OLLAMA_CONTEXT_LENGTH=16384 ollama serve          # Ollama's default context is too small for a stage
+export COLD_SWAGE_BASE_URL=http://localhost:11434/v1 COLD_SWAGE_MODEL=qwen3:1.7b
+cold-swage bench --trials 3 --context-chars 24000
+cold-swage bench --trials 3 --context-chars 24000 --mode static
+```
+
+A stage's prompt is about 9,000 characters before any evidence (core rules, one skill, the skill list, tool
+schemas), roughly 3,000 tokens, so give the server at least 8k tokens of context. Qwen3 thinks before answering by
+default; Cold Swage strips `<think>` blocks from replies, but thinking costs time on small hardware. To turn it off,
+pass what your server honours through `COLD_SWAGE_EXTRA_BODY`, for example
+`'{"chat_template_kwargs": {"enable_thinking": false}}'` for llama.cpp's `llama-server --jinja`, and compare both.
 
 ## How a run works
 

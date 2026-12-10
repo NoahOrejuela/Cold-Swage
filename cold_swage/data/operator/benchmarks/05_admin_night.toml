@@ -1,0 +1,7 @@
+# A known admin key from an internal host, one expected sudo, clean close.
+name = "admin_night"
+task = "Review admin_night.log on db01. A root-level action happened at 03:11. Was the host compromised?"
+[expect]
+verdict = "benign"
+indicators = ["dbadmin"]
+must_not_claim = ["compromised"]

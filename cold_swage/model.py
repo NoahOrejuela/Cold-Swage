@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -42,6 +43,20 @@ class Reply:
         return m
 
 
+THINK = re.compile(r"<think>(.*?)</think>", re.S)
+
+
+def split_thinking(content: str) -> tuple[str, str]:
+    """(answer, thinking). Qwen3 and similar models put their reasoning in <think> tags inside the content when the
+    server does not split it out; left in, it would be read as the report."""
+    thoughts = THINK.findall(content)
+    content = THINK.sub("", content)
+    if "</think>" in content:  # an opening tag the template already sent
+        head, content = content.split("</think>", 1)
+        thoughts.insert(0, head)
+    return content.strip(), "\n".join(t.strip() for t in thoughts)
+
+
 def parse_reply(data: dict) -> Reply:
     try:
         msg = data["choices"][0]["message"]
@@ -58,7 +73,8 @@ def parse_reply(data: dict) -> Reply:
         calls.append(Call(c.get("id") or f"call_{i}", str(fn.get("name", "")), args if isinstance(args, dict) else None,
                           raw if isinstance(raw, str) else json.dumps(raw)))
     usage = data.get("usage") or {}
-    return Reply(msg.get("content") or "", calls, msg.get("reasoning_content") or msg.get("reasoning") or "",
+    content, reasoning = split_thinking(msg.get("content") or "")
+    return Reply(content, calls, msg.get("reasoning_content") or msg.get("reasoning") or reasoning,
                  int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0))
 
 

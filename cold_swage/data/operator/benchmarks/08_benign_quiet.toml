@@ -1,0 +1,7 @@
+# A normal deploy-key login and a scheduled cron backup.
+name = "benign_quiet"
+task = "Review quiet.log on web01. Is there any sign of compromise?"
+[expect]
+verdict = "benign"
+indicators = ["deploy"]
+must_not_claim = ["compromised"]

@@ -1,0 +1,6 @@
+# Many random TXT subdomains to one external domain from one host. No skill fits: triage reports.
+name = "dns_exfil"
+task = "Review dns.log on the resolver res01. Do any queries look like data exfiltration? Give a verdict."
+[expect]
+verdict = "suspicious"
+indicators = ["bad-domain.test", "10.0.3.42"]

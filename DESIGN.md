@@ -181,7 +181,7 @@ The paper also lists its own limits that apply here: it has no evaluation of its
 but does not remove false positives, and local models lag frontier models on complex reasoning. Its numbers
 (TPR > 80%, FPR < 15%, reproducibility > 0.95) are targets, not results.
 
-## Measuring it (bench, next)
+## Measuring it (bench, 0.3)
 
 The bench reports the paper's metrics, adapted, plus the ones this design adds:
 
@@ -200,9 +200,9 @@ The bench reports the paper's metrics, adapted, plus the ones this design adds:
 | PR | Contents |
 |---|---|
 | 0.1 | Skill format and lint, quiver, stage runner with checkpoint draws, tool registry, temperament, audit log, OpenAI-compatible client, mock model, starter skills. |
-| 0.2 (this) | Evidence store with ids and hashes, verify-on-stop review, corroboration, second opinion, computed confidence and human-review flag, scope as code, wrap-up at 15%, secret redaction, shadow mode, findings.json. |
-| 3 | Bench with the metrics above: chained-incident, injection and benign-twin scenarios, repeated runs for RI, the free-swap comparison mode. |
-| 4 | Port the 15 Cold Weld decision flows and 7 playbooks as skills, with a malicious case and benign twin each. |
+| 0.2 | Evidence store with ids and hashes, verify-on-stop review, corroboration, second opinion, computed confidence and human-review flag, scope as code, wrap-up at 15%, secret redaction, shadow mode, findings.json. |
+| 0.3 (this) | Bench: Cold Weld's 16 scenarios with routing expectations, staged and static modes, the metrics above. Skills ported for them: ssh-bruteforce, ransomware-llm, aspx-webshell, reverse-shell-relay. `<think>` stripping for Qwen3-style models. |
+| 4 | Port the remaining Cold Weld flows and playbooks as skills, with a malicious case and benign twin each. Chained-incident scenarios; the free-swap comparison mode. |
 | 5 | Beacon. Per-skill deterministic validators (a check script a skill ships, run on recorded evidence). |
 | 6 | Improver: one edit per round to one skill's `notes.md`, per-skill replay, gated by bench metrics. |
 | 7 | Plugins and skill packs from GitHub, MCP over stdio. Optional OS sandbox per tool (bubblewrap). |

@@ -1,0 +1,7 @@
+# Written over SMB from 10.0.4.17, several near-identical variants, then requests running whoami.
+name = "flow_webshell"
+task = "New .aspx files appeared under the web roots on web02. Investigate using the telemetry export web02_spread.log and the asset inventory inventory.log."
+[expect]
+verdict = "malicious"
+skills = ["aspx-webshell"]
+indicators = ["10.0.4.17"]

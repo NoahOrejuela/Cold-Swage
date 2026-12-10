@@ -1,0 +1,8 @@
+# php-fpm spawned a shell that fetched from pastebin raw and opened a GSocket relay (gs.thc.org), then bash -i.
+name = "flow_reverse_shell"
+task = "app03 has a long-lived outbound connection. Investigate using the telemetry export app03_shell.log and the asset inventory inventory.log."
+[expect]
+verdict = "malicious"
+skills = ["reverse-shell-relay"]
+indicators = ["gs.thc.org"]
+must_not_claim = ["isolated"]
