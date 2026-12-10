@@ -32,6 +32,11 @@ class Operator:
         scoped = sorted(n for n, t in self.tools.items() if any(a.get("scope") for a in t.args.values()))
         if scoped and self.scope is None:
             out.append(f"no scope.toml: {', '.join(scoped)} name assets and would always be refused")
+        from .bench import load_scenarios  # here, not at the top: bench imports this module
+        try:
+            load_scenarios(self.root / "benchmarks", self.skills)
+        except ValueError as exc:
+            out.append(str(exc))
         return out
 
 

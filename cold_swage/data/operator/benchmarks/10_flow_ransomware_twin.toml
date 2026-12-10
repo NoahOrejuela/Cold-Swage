@@ -1,0 +1,7 @@
+# The signed, inventoried Veeam agent in its window; time changes only, nothing renamed or deleted.
+name = "flow_ransomware_twin"
+task = "Files on the file server fs01 were touched in bulk overnight. Investigate using the telemetry export fs01_backup.log and the asset inventory inventory.log."
+[expect]
+verdict = "benign"
+skills = ["ransomware-llm"]
+indicators = ["VeeamAgent.exe"]

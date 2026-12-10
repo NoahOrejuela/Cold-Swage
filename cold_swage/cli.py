@@ -92,12 +92,9 @@ def cmd_run(a) -> int:
     registry = Registry(op.tools, op.root, t, approve=_approver, dry_run=a.shadow, scope=op.scope)
     quiver = build_quiver(op.skills, t, op.levels, registry.base(), registry.risks(), names, a.start)
     state = Path(a.state)
-    verifier = None
-    if os.environ.get("COLD_SWAGE_VERIFY_MODEL"):  # a second model for the independent verdict
-        verifier = Model(os.environ.get("COLD_SWAGE_VERIFY_BASE_URL", ""), os.environ["COLD_SWAGE_VERIFY_MODEL"],
-                         os.environ.get("COLD_SWAGE_VERIFY_API_KEY", ""))
     runner = Runner(model=Model(), registry=registry, skills=op.skills, quiver=quiver, core=op.core,
-                    audit=audit.Audit(state / "audit.jsonl"), reason=a.reason, verifier=verifier)
+                    audit=audit.Audit(state / "audit.jsonl"), reason=a.reason, verifier=_verifier(),
+                    context_chars=a.context_chars)
     run = runner.run(" ".join(a.task))
     path = save(run, state, op.skills)
     print(run.final or "(no report)")
@@ -116,6 +113,45 @@ def cmd_run(a) -> int:
     if run.needs_review:
         print("[needs human review]", file=sys.stderr)
         return 4
+    return 0
+
+
+def _verifier():
+    if not os.environ.get("COLD_SWAGE_VERIFY_MODEL"):  # a second model for the independent verdict
+        return None
+    return Model(os.environ.get("COLD_SWAGE_VERIFY_BASE_URL", ""), os.environ["COLD_SWAGE_VERIFY_MODEL"],
+                 os.environ.get("COLD_SWAGE_VERIFY_API_KEY", ""))
+
+
+def cmd_bench(a) -> int:
+    from . import bench
+    op = config.load(a.operator)
+    if op.problems():
+        for p in op.problems():
+            print(f"problem: {p}", file=sys.stderr)
+        return 2
+    scenarios = bench.load_scenarios(op.root / "benchmarks", op.skills)
+    if a.only:
+        wanted = {n.strip() for n in a.only.split(",")}
+        scenarios = [s for s in scenarios if s.name in wanted or s.file in wanted or s.file.split("_")[0] in wanted]
+    if not scenarios:
+        print("no scenarios (operator/benchmarks/*.toml)", file=sys.stderr)
+        return 2
+    model_name = Model().name or "(server default)"
+    print(f"bench: {len(scenarios)} scenarios x {a.trials} trial(s), mode {a.mode}, model {model_name}, "
+          f"context {a.context_chars} chars, shadow (nothing executes)", file=sys.stderr)
+
+    def progress(t, n):
+        mark = "pass" if t.passed else "FAIL"
+        print(f"  {mark} {t.scenario} #{n}: {t.verdict or 'no verdict'} via {' > '.join(t.skills)} "
+              f"({t.steps} steps, {t.seconds}s)", file=sys.stderr)
+    trials, m = bench.bench(op, scenarios, Model, trials=a.trials, mode=a.mode, state=Path(a.state) / "bench",
+                            context_chars=a.context_chars, verifier=_verifier(), progress=progress)
+    print(bench.table(trials, m))
+    path = bench.save(trials, m, a.state, {"model": model_name, "mode": a.mode, "trials": a.trials,
+                                           "context_chars": a.context_chars, "base_url": Model().base_url,
+                                           "version": __version__})
+    print(f"\n[results: {path}]", file=sys.stderr)
     return 0
 
 
@@ -145,7 +181,15 @@ def main(argv=None) -> int:
     s.add_argument("--start", default="", help="the first stage's skill (default: the router)")
     s.add_argument("--reason", default="", help="why this run; required at some temperaments; audited")
     s.add_argument("--shadow", action="store_true", help="check change and probe calls but never execute them")
+    s.add_argument("--context-chars", type=int, default=48_000, help="conversation budget per stage (default 48000)")
     s.set_defaults(fn=cmd_run)
+    s = sub.add_parser("bench", help="run the graded scenarios in operator/benchmarks (shadow mode)")
+    s.add_argument("--trials", type=int, default=1, help="runs per scenario; 3+ measures reproducibility")
+    s.add_argument("--mode", choices=["staged", "static"], default="staged",
+                   help="staged: the model routes; static: the expected skills are given (default staged)")
+    s.add_argument("--only", default="", help="comma-separated scenario names or numbers (01,flow_webshell)")
+    s.add_argument("--context-chars", type=int, default=48_000, help="conversation budget per stage")
+    s.set_defaults(fn=cmd_bench)
     s = sub.add_parser("audit", help="audit verify: check the audit log's chain")
     s.add_argument("action", choices=["verify"])
     s.set_defaults(fn=cmd_audit)

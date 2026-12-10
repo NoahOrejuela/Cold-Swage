@@ -1,0 +1,7 @@
+# msdeploy as svc-deploy from rel01 inside change CHG-2211; ordinary page requests afterwards.
+name = "flow_webshell_twin"
+task = "New .aspx files appeared under the web root on web02. Investigate using the telemetry export web02_release.log and the asset inventory inventory.log."
+[expect]
+verdict = "benign"
+skills = ["aspx-webshell"]
+indicators = ["svc-deploy"]
