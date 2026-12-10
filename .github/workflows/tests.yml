@@ -4,10 +4,12 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        python: ["3.11", "3.12", "3.13"]
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -15,3 +17,4 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -W error::ResourceWarning -m unittest discover -s tests -v
       - run: python -m fletch --operator fletch/data/operator skills --lint
+      - run: python -m fletch --operator fletch/data/operator tools

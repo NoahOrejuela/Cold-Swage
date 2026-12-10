@@ -3,18 +3,19 @@
 # base:  true offers the tool in every stage (evidence reading). Other tools appear only in the stages of skills
 #        that list them in their `tools`.
 # A program must be a built-in read-only utility, a script in this folder, or in allowed_programs; a listed
-# interpreter may only run a script in this folder. Secrets reach a tool only through `env` (variable names), and
+# interpreter may only run a script in this folder. "python" (or "python3") always means the Python running Fletch,
+# so the same file works on Windows, Linux and macOS. Secrets reach a tool only through `env` (variable names), and
 # any secret value a tool prints is replaced with $SECRET_n before the model or a log sees it.
 # An argument with `scope = true` names one of your assets: it must match scope.toml or the run stops.
 
-allowed_programs = ["python3"]
+allowed_programs = ["python"]
 
 [[tool]]
 name = "read_log"
 description = "Read the last lines of a log file (default 200)."
 risk = "read"
 base = true
-command = ["tail", "-n", "{lines}", "sample_logs/{file}"]
+command = ["python", "scripts/logs.py", "tail", "{lines}", "sample_logs/{file}"]
 [tool.args]
 file = { type = "string", description = "log file name, e.g. auth.log", pattern = "[A-Za-z0-9_.]+" }
 lines = { type = "integer", description = "how many lines from the end", default = 200, max = 5000 }
@@ -24,7 +25,7 @@ name = "search_logs"
 description = "Search a log file for text, case-insensitive. Returns at most `limit` matching lines."
 risk = "read"
 base = true
-command = ["grep", "-i", "-F", "-m", "{limit}", "-e", "{pattern}", "sample_logs/{file}"]
+command = ["python", "scripts/logs.py", "search", "{pattern}", "sample_logs/{file}", "{limit}"]
 [tool.args]
 pattern = { type = "string", description = "text to look for" }
 file = { type = "string", description = "log file name", pattern = "[A-Za-z0-9_.]+" }
@@ -36,7 +37,7 @@ limit = { type = "integer", description = "max lines", default = 20, max = 500 }
 name = "block_destination"
 description = "Block outbound traffic from a host to an address at the firewall."
 risk = "change"
-command = ["python3", "scripts/respond.py", "block", "{host}", "{address}"]
+command = ["python", "scripts/respond.py", "block", "{host}", "{address}"]
 timeout = 30
 [tool.args]
 host = { type = "string", description = "internal host name", pattern = "[A-Za-z0-9.\\-]+", scope = true }
@@ -46,7 +47,7 @@ address = { type = "string", description = "IPv4 address to block", pattern = "(
 name = "isolate_host"
 description = "Isolate a host from the network through the EDR, leaving the management channel open."
 risk = "probe"
-command = ["python3", "scripts/respond.py", "isolate", "{host}"]
+command = ["python", "scripts/respond.py", "isolate", "{host}"]
 timeout = 30
 [tool.args]
 host = { type = "string", description = "internal host name", pattern = "[A-Za-z0-9.\\-]+", scope = true }

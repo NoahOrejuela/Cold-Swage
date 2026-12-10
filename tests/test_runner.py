@@ -1,4 +1,5 @@
 import json
+import os
 import unittest
 
 from fletch.audit import verify
@@ -51,7 +52,8 @@ class TwoStageRun(OperatorCase):
         self.assertTrue(run.review.verified, run.review.gaps)
         self.assertEqual((run.confidence, run.needs_review), ("medium", False))
         path = save(run, self.state, r.skills)
-        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        if os.name != "nt":
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         found = json.loads(path.with_name(path.stem + ".findings.json").read_text())
         self.assertEqual(found["attack"], ["T1059.001", "T1095"])
         self.assertEqual(found["skills"], [{"name": "triage", "version": "1.0"}, {"name": "fruitshell", "version": "1.0"}])

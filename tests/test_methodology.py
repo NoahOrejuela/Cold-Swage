@@ -170,8 +170,8 @@ class Budget(OperatorCase):
 class Safety(OperatorCase):
     def test_secrets_a_tool_prints_are_redacted(self):
         (self.root / "scripts" / "leak.py").write_text("import os\nprint('token=' + os.environ['SIEM_TOKEN'])\n")
-        tool = parse_tool({"name": "leak", "risk": "read", "command": ["python3", "scripts/leak.py"],
-                           "env": ["SIEM_TOKEN"]}, frozenset({"python3"}), self.root)
+        tool = parse_tool({"name": "leak", "risk": "read", "command": ["python", "scripts/leak.py"],
+                           "env": ["SIEM_TOKEN"]}, frozenset({"python"}), self.root)
         op = config.load(self.root)
         reg = Registry({**op.tools, "leak": tool}, op.root, op.levels["low"])
         import os
