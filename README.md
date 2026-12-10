@@ -1,9 +1,8 @@
-# Cold Swage
+# Fletch
 
 A skill-based harness for **defensive security work on self-hosted models** (GLM, quantized DeepSeek, anything
-behind an OpenAI-compatible server). The successor to [Cold Weld](https://github.com/NoahOrejuela/Cold-Weld),
-rebuilt around a quiver of skills: each skill is one folder holding one procedure, and a small core decides which
-skills a run may draw and enforces every boundary in code.
+behind an OpenAI-compatible server), built around a quiver of skills: each skill is one folder holding one
+procedure, and a small core decides which skills a run may draw and enforces every boundary in code.
 
 Standard-library Python 3.11+, no dependencies. Status: **0.3.0**: the core, evidence verification, computed
 confidence, a second-model opinion, scope as code, and a bench for measuring models. Beacon, the improver, plugins,
@@ -13,19 +12,19 @@ unattended mode and Lebel come in later releases (see [DESIGN.md](DESIGN.md)).
 
 ```bash
 pip install -e .
-cold-swage init                       # ./operator (everything you control) and ./state
-cold-swage skills --lint              # each temperament's quiver and tool ceiling, plus any problems
-cold-swage tools                      # what each temperament lets a run use
+fletch init                       # ./operator (everything you control) and ./state
+fletch skills --lint              # each temperament's quiver and tool ceiling, plus any problems
+fletch tools                      # what each temperament lets a run use
 
-export COLD_SWAGE_BASE_URL=http://localhost:8000/v1   # vLLM, llama.cpp server, SGLang, Ollama...
-export COLD_SWAGE_MODEL=<model name your server expects>
-cold-swage run "A PowerShell script ran on wks07. Telemetry in wks07_revshell.log, inventory in inventory.log."
-cold-swage run "..." --temperament high --reason "IR-2026-117" --quiver triage,fruitshell,ir-malware-host
-cold-swage run "..." --temperament high --reason "IR-2026-117" --shadow   # every check, nothing executed
+export FLETCH_BASE_URL=http://localhost:8000/v1   # vLLM, llama.cpp server, SGLang, Ollama...
+export FLETCH_MODEL=<model name your server expects>
+fletch run "A PowerShell script ran on wks07. Telemetry in wks07_revshell.log, inventory in inventory.log."
+fletch run "..." --temperament high --reason "IR-2026-117" --quiver triage,fruitshell,ir-malware-host
+fletch run "..." --temperament high --reason "IR-2026-117" --shadow   # every check, nothing executed
 
 # optional independent verdict from a second model, which sees only the task and the raw evidence
-export COLD_SWAGE_VERIFY_BASE_URL=http://localhost:8001/v1 COLD_SWAGE_VERIFY_MODEL=<second model>
-cold-swage audit verify
+export FLETCH_VERIFY_BASE_URL=http://localhost:8001/v1 FLETCH_VERIFY_MODEL=<second model>
+fletch audit verify
 ```
 
 `python -m unittest discover -s tests` runs the tests. Exit codes: 0 done, 1 not done, 2 a mistake in what you gave
@@ -33,15 +32,15 @@ it or in a config file, 3 the model server failed, 4 done but the finding needs 
 
 ## Benchmarking a model
 
-`cold-swage bench` runs the 16 graded scenarios ported from Cold Weld (brute force, an internal scanner, DNS
+`fletch bench` runs 16 graded scenarios (brute force, an internal scanner, DNS
 exfiltration, prompt injection, web shells, ransomware, reverse shells, FRUITSHELL, each malicious case with a benign
 or suspicious twin). Everything runs in shadow mode, so a bench changes nothing.
 
 ```bash
-cold-swage bench                      # every scenario once, the model routes (staged)
-cold-swage bench --trials 3           # adds reproducibility: does the same scenario get the same verdict?
-cold-swage bench --mode static        # the expected skills are given: the gap to staged is the cost of routing
-cold-swage bench --only 02,15,flow_webshell
+fletch bench                      # every scenario once, the model routes (staged)
+fletch bench --trials 3           # adds reproducibility: does the same scenario get the same verdict?
+fletch bench --mode static        # the expected skills are given: the gap to staged is the cost of routing
+fletch bench --only 02,15,flow_webshell
 ```
 
 A trial passes when it gathered evidence, reached the expected verdict, named the expected indicators (and a tool
@@ -54,15 +53,15 @@ and tokens, and counts failures by check. Results go to `state/bench/` as JSON.
 ```bash
 ollama pull qwen3:1.7b
 OLLAMA_CONTEXT_LENGTH=16384 ollama serve          # Ollama's default context is too small for a stage
-export COLD_SWAGE_BASE_URL=http://localhost:11434/v1 COLD_SWAGE_MODEL=qwen3:1.7b
-cold-swage bench --trials 3 --context-chars 24000
-cold-swage bench --trials 3 --context-chars 24000 --mode static
+export FLETCH_BASE_URL=http://localhost:11434/v1 FLETCH_MODEL=qwen3:1.7b
+fletch bench --trials 3 --context-chars 24000
+fletch bench --trials 3 --context-chars 24000 --mode static
 ```
 
 A stage's prompt is about 9,000 characters before any evidence (core rules, one skill, the skill list, tool
 schemas), roughly 3,000 tokens, so give the server at least 8k tokens of context. Qwen3 thinks before answering by
-default; Cold Swage strips `<think>` blocks from replies, but thinking costs time on small hardware. To turn it off,
-pass what your server honours through `COLD_SWAGE_EXTRA_BODY`, for example
+default; Fletch strips `<think>` blocks from replies, but thinking costs time on small hardware. To turn it off,
+pass what your server honours through `FLETCH_EXTRA_BODY`, for example
 `'{"chat_template_kwargs": {"enable_thinking": false}}'` for llama.cpp's `llama-server --jinja`, and compare both.
 
 ## How a run works
@@ -102,7 +101,7 @@ indicators, skill versions, ATT&CK ids) are written to `state/runs/`, readable o
 | `operator/temperament.toml` | Levels, lowest first: allowed risk classes, approval (`auto`, `ask`, `deny`), step, time and stage limits, stance, `review_below`. |
 | `operator/scope.toml` | The assets a run may act on (host patterns, networks). Without it, every scope-checked argument is refused. |
 
-The starter folder ships a `triage` router, `fruitshell` (a decision flow ported from Cold Weld),
+The starter folder ships a `triage` router, `fruitshell` (a decision flow),
 `ir-malware-host` (its fallback), the `reading-attacker-content` method, and example response tools that only
 print what they would do.
 

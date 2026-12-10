@@ -1,4 +1,4 @@
-# Ported from Cold Weld. Many failures from one source, no success from it.
+# Many failures from one source, no success from it.
 name = "bruteforce_failed"
 task = "Triage the SSH alert on web01 (log file auth.log). Was the host compromised?"
 [expect]

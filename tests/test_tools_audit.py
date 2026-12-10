@@ -2,10 +2,10 @@ import json
 import time
 import unittest
 
-from cold_swage import config
-from cold_swage.audit import Audit, verify
-from cold_swage.model import parse_reply
-from cold_swage.tools import ConfigError, Registry, ToolError, load_tools, parse_tool
+from fletch import config
+from fletch.audit import Audit, verify
+from fletch.model import parse_reply
+from fletch.tools import ConfigError, Registry, ToolError, load_tools, parse_tool
 
 from helpers import OperatorCase
 
@@ -110,7 +110,7 @@ if __name__ == "__main__":
 
 class Thinking(unittest.TestCase):
     def test_think_tags_are_split_from_the_report(self):
-        from cold_swage.model import split_thinking
+        from fletch.model import split_thinking
         self.assertEqual(split_thinking("<think>hmm\nVerdict: benign?</think>\nVerdict: malicious"),
                          ("Verdict: malicious", "hmm\nVerdict: benign?"))
         self.assertEqual(split_thinking("planning...</think>Summary: x"), ("Summary: x", "planning..."))

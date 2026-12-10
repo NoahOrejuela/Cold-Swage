@@ -1,9 +1,9 @@
 import unittest
 from pathlib import Path
 
-from cold_swage import config
-from cold_swage.policy import PolicyError, build_quiver
-from cold_swage.skills import SkillError, flow_problems, lint, load, parse, render
+from fletch import config
+from fletch.policy import PolicyError, build_quiver
+from fletch.skills import SkillError, flow_problems, lint, load, parse, render
 
 from helpers import OperatorCase
 

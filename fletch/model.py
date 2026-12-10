@@ -79,18 +79,18 @@ def parse_reply(data: dict) -> Reply:
 
 
 class Model:
-    """Settings come from COLD_SWAGE_BASE_URL, _MODEL, _API_KEY, _MAX_TOKENS, _TEMPERATURE, _TIMEOUT, _EXTRA_BODY."""
+    """Settings come from FLETCH_BASE_URL, _MODEL, _API_KEY, _MAX_TOKENS, _TEMPERATURE, _TIMEOUT, _EXTRA_BODY."""
 
     def __init__(self, base_url: str = "", name: str = "", api_key: str = "", *, max_tokens: int | None = None,
                  temperature: float | None = None, timeout: float | None = None, extra_body: dict | None = None):
         env = os.environ.get
-        self.base_url = (base_url or env("COLD_SWAGE_BASE_URL", "http://localhost:8000/v1")).rstrip("/")
-        self.name = name or env("COLD_SWAGE_MODEL", "")
-        self.api_key = api_key or env("COLD_SWAGE_API_KEY", "")
-        self.max_tokens = max_tokens or int(env("COLD_SWAGE_MAX_TOKENS", "4096"))
-        self.temperature = float(env("COLD_SWAGE_TEMPERATURE", "0.2")) if temperature is None else temperature
-        self.timeout = timeout or float(env("COLD_SWAGE_TIMEOUT", "600"))
-        self.extra_body = extra_body if extra_body is not None else json.loads(env("COLD_SWAGE_EXTRA_BODY", "{}"))
+        self.base_url = (base_url or env("FLETCH_BASE_URL", "http://localhost:8000/v1")).rstrip("/")
+        self.name = name or env("FLETCH_MODEL", "")
+        self.api_key = api_key or env("FLETCH_API_KEY", "")
+        self.max_tokens = max_tokens or int(env("FLETCH_MAX_TOKENS", "4096"))
+        self.temperature = float(env("FLETCH_TEMPERATURE", "0.2")) if temperature is None else temperature
+        self.timeout = timeout or float(env("FLETCH_TIMEOUT", "600"))
+        self.extra_body = extra_body if extra_body is not None else json.loads(env("FLETCH_EXTRA_BODY", "{}"))
         self.until: float | None = None  # monotonic deadline set by the runner
 
     def chat(self, messages: list[dict], tools: list[dict] | None) -> Reply:

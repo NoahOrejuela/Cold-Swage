@@ -3,13 +3,13 @@
 import json
 import unittest
 
-from cold_swage import config
-from cold_swage.audit import verify
-from cold_swage.evidence import Store
-from cold_swage.model import Reply, ScriptedModel, call
-from cold_swage.scope import Scope, load_scope
-from cold_swage.skills import SkillError, parse
-from cold_swage.tools import Registry, parse_tool
+from fletch import config
+from fletch.audit import verify
+from fletch.evidence import Store
+from fletch.model import Reply, ScriptedModel, call
+from fletch.scope import Scope, load_scope
+from fletch.skills import SkillError, parse
+from fletch.tools import Registry, parse_tool
 
 from helpers import CONNECT, REPORT, REVSHELL, OperatorCase, handoff, report, tools
 
@@ -140,7 +140,7 @@ class ScopeInvariant(OperatorCase):
         op = config.load(self.root)
         self.assertIn("no scope.toml", " ".join(op.problems()))
         reg = Registry(op.tools, op.root, op.levels["high"], scope=op.scope)
-        from cold_swage.scope import ScopeViolation
+        from fletch.scope import ScopeViolation
         with self.assertRaises(ScopeViolation):
             reg.call("isolate_host", {"host": "wks07"}, frozenset({"isolate_host"}))
 
