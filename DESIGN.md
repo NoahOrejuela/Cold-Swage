@@ -1,11 +1,11 @@
-# Cold Swage design
+# Fletch design
 
-Cold Swage is a defensive-security harness for self-hosted models (GLM, quantized DeepSeek, anything behind an
+Fletch is a defensive-security harness for self-hosted models (GLM, quantized DeepSeek, anything behind an
 OpenAI-compatible server), rebuilt from Cold Weld around **skills**. A skill is one folder holding one procedure:
 when to use it, the steps, the tools it needs, and how its report must look. The harness is a small, fixed core
 that decides which skills a run may use and enforces every boundary in code.
 
-Swaging is cold-forming metal through interchangeable dies. The core is the press; skills are the dies.
+A fletcher makes arrows. Skills are the arrows; the operator fills the quiver; the core decides which one may be drawn.
 
 ## Principles
 
@@ -45,7 +45,7 @@ folder stays readable by other runtimes.
 | `min_evidence` | Independent evidence lines a `malicious` verdict needs when this skill ends the run (1-5, default 2). |
 | `attack` | ATT&CK technique ids (`T1059.001`) copied into findings as declared. |
 
-`cold-swage skills --lint` checks every skill against the tool registry and temperaments: unknown tools, missing
+`fletch skills --lint` checks every skill against the tool registry and temperaments: unknown tools, missing
 fallbacks, methods with triggers, triggers too short to mean anything, decision-flow branches to missing nodes.
 
 ## The quiver: static ceiling
@@ -118,7 +118,7 @@ terminal, `ask` is a no.
 ## Audit log
 
 Every run start, stage, handoff (accepted or refused), tool call and decision is one line in `state/audit.jsonl`.
-Each line carries the hash of the line before it; `cold-swage audit verify` finds any edit, removal or insertion.
+Each line carries the hash of the line before it; `fletch audit verify` finds any edit, removal or insertion.
 
 ## Evidence, verification and confidence (0.2)
 
@@ -133,7 +133,7 @@ doi:10.20944/preprints202612.0388.v1, Dec 2026; not peer reviewed), adapted for 
   evidence lines (distinct lines of tool output); indicators must come from tool output; the skill's sections must be
   there. The model gets one turn, with the exact gaps listed and its tools still available, to fix them. A report
   that still has gaps is kept but marked unverified.
-- **Second opinion.** With `COLD_SWAGE_VERIFY_MODEL` set, a second model (the other of your GLM / DeepSeek pair)
+- **Second opinion.** With `FLETCH_VERIFY_MODEL` set, a second model (the other of your GLM / DeepSeek pair)
   sees only the task and the raw evidence records, never the first report, and gives its own verdict. Agreement,
   partial agreement (malicious vs suspicious) or disagreement. It costs one extra call per run, at the end.
 - **Confidence**, computed, never estimated by a model: **high** = verified and the second model agrees;
@@ -174,7 +174,7 @@ carried over: per the paper's P6, scope is code. A prompt may still describe it.
 | An LLM classifier as a safety layer | No. It is non-deterministic, small models do it poorly, and it reads the same attacker-controlled text it is meant to judge. Safety stays in code: scope, the tool registry, temperament, approval. |
 | Attack knowledge graph (Neo4j) | Not needed for one-incident runs. The evidence store and handoff ledger carry state between stages. Revisit for multi-run campaigns. |
 | Coordinator-worker multi-agent orchestration | Stages are sequential by design (see "Why not free swapping"). A worker pool may come with unattended mode. |
-| Compliance mapping, CVSS, SARIF | Pentest outputs. Cold Swage maps declared ATT&CK ids instead; a Sigma-draft output may follow. |
+| Compliance mapping, CVSS, SARIF | Pentest outputs. Fletch maps declared ATT&CK ids instead; a Sigma-draft output may follow. |
 | "Take the more conservative view" on partial agreement | In defence a lower verdict is the risky one, so disagreement goes to a human and the verdict is never lowered. |
 
 The paper also lists its own limits that apply here: it has no evaluation of its own yet, verification reduces

@@ -1,9 +1,9 @@
 import json
 import unittest
 
-from cold_swage.audit import verify
-from cold_swage.model import Call, Reply, call
-from cold_swage.runner import MAX_CALLS_PER_TURN, save
+from fletch.audit import verify
+from fletch.model import Call, Reply, call
+from fletch.runner import MAX_CALLS_PER_TURN, save
 
 from helpers import CONNECT, REPORT, REVSHELL, OperatorCase, handoff, report, tools
 

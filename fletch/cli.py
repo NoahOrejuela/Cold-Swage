@@ -1,4 +1,4 @@
-"""cold-swage: init, skills, tools, run, audit verify.
+"""fletch: init, skills, tools, run, audit verify.
 Exit codes: 0 done, 1 not done (or problems found), 2 a mistake in what you gave it or in a config file, 3 a failure
 while running, 4 done but the finding needs human review, 130 interrupted."""
 
@@ -35,7 +35,7 @@ def cmd_init(a) -> int:
     shutil.copytree(DATA / "operator", dest)
     (Path(a.dir) / "state").mkdir(exist_ok=True, mode=0o700)
     print(f"Copied a starter operator folder to {dest}. Review tools.toml and temperament.toml, then "
-          "`cold-swage skills --lint`.")
+          "`fletch skills --lint`.")
     return 0
 
 
@@ -117,10 +117,10 @@ def cmd_run(a) -> int:
 
 
 def _verifier():
-    if not os.environ.get("COLD_SWAGE_VERIFY_MODEL"):  # a second model for the independent verdict
+    if not os.environ.get("FLETCH_VERIFY_MODEL"):  # a second model for the independent verdict
         return None
-    return Model(os.environ.get("COLD_SWAGE_VERIFY_BASE_URL", ""), os.environ["COLD_SWAGE_VERIFY_MODEL"],
-                 os.environ.get("COLD_SWAGE_VERIFY_API_KEY", ""))
+    return Model(os.environ.get("FLETCH_VERIFY_BASE_URL", ""), os.environ["FLETCH_VERIFY_MODEL"],
+                 os.environ.get("FLETCH_VERIFY_API_KEY", ""))
 
 
 def cmd_bench(a) -> int:
@@ -162,7 +162,7 @@ def cmd_audit(a) -> int:
 
 
 def main(argv=None) -> int:
-    p = argparse.ArgumentParser(prog="cold-swage", description="Skill-based defensive-security harness.")
+    p = argparse.ArgumentParser(prog="fletch", description="Skill-based defensive-security harness.")
     p.add_argument("--version", action="version", version=__version__)
     p.add_argument("--operator", default="operator", help="operator folder (default ./operator)")
     p.add_argument("--state", default="state", help="state folder (default ./state)")
