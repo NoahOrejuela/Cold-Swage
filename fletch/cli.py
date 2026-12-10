@@ -199,6 +199,31 @@ def cmd_show(a) -> int:
     return 0
 
 
+def cmd_improve(a) -> int:
+    from . import improve
+    op = config.load(a.operator)
+    if op.problems():
+        for p in op.problems():
+            print(f"problem: {p}", file=sys.stderr)
+        return 2
+    reflector = Model()
+    if os.environ.get("FLETCH_REFLECT_MODEL"):  # a stronger model to diagnose runs and write notes
+        reflector = Model(os.environ.get("FLETCH_REFLECT_BASE_URL", ""), os.environ["FLETCH_REFLECT_MODEL"],
+                          os.environ.get("FLETCH_REFLECT_API_KEY", ""))
+    imp = improve.Improver(op.root, Path(a.state), target=Model, reflector=reflector, trials=a.trials,
+                           margin=a.margin, edits=a.edits, context_chars=a.context_chars, dry_run=a.dry_run,
+                           log=lambda s: print(s, file=sys.stderr))
+    if a.revert:
+        print(imp.revert(a.revert))
+        return 0
+    print(f"improve: target {Model().name or '(server default)'}, reflector {reflector.name or '(server default)'}, "
+          f"{a.rounds} round(s), {a.edits} edit(s) per round, {a.trials} trial(s) per scenario, shadow mode"
+          + ("; dry run" if a.dry_run else ""), file=sys.stderr)
+    summary = imp.run(a.rounds, a.skill)
+    print(improve.report(summary))
+    return 0
+
+
 def cmd_audit(a) -> int:
     ok, msg = audit.verify(Path(a.state) / "audit.jsonl")
     print(msg)
@@ -234,6 +259,16 @@ def main(argv=None) -> int:
     s.add_argument("--only", default="", help="comma-separated scenario names or numbers (01,flow_webshell)")
     s.add_argument("--context-chars", type=int, default=48_000, help="conversation budget per stage")
     s.set_defaults(fn=cmd_bench)
+    s = sub.add_parser("improve", help="improve skills by editing their notes, one checked edit per round")
+    s.add_argument("--rounds", type=int, default=3)
+    s.add_argument("--skill", default="", help="improve only this skill (default: the one charged with most failures)")
+    s.add_argument("--trials", type=int, default=2, help="trials per scenario per evaluation (default 2)")
+    s.add_argument("--margin", type=int, default=None, help="net trials an edit must gain (default: --trials)")
+    s.add_argument("--edits", type=int, default=1, help="edits the reflector may propose per round (default 1)")
+    s.add_argument("--context-chars", type=int, default=48_000)
+    s.add_argument("--dry-run", action="store_true", help="search and report, but write no notes.md")
+    s.add_argument("--revert", default="", metavar="SKILL", help="restore a skill's notes before its last accepted edit")
+    s.set_defaults(fn=cmd_improve)
     s = sub.add_parser("show", help="print a run record (state/runs or state/bench/runs) as a readable transcript")
     s.add_argument("record")
     s.set_defaults(fn=cmd_show)

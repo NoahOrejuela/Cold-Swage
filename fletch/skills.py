@@ -15,7 +15,7 @@ LINE = re.compile(r"([a-z_]+):(?:[ \t]+(.*))?")
 ITEM = re.compile(r'[ \t]*(?:"([^"\n]*)"|([^,"\[\]{}\n]*[^,"\[\]{}\s][ \t]*))[ \t]*,')  # one list item and its comma
 MAX_DESCRIPTION = 200
 MAX_BODY = 6000  # characters: a stage carries one skill, and quantized models lose accuracy on long prompts
-MAX_NOTES = 1500
+MAX_NOTES = 2500  # characters of notes.md, ids and counters included (about 1,500 of advice)
 MIN_TRIGGER = 4
 ATTACK_ID = re.compile(r"T\d{4}(?:\.\d{3})?")
 VERSION = re.compile(r"\d+(?:\.\d+){0,2}")  # a shorter trigger ("ps", "ip") matches nearly any line and would make the citation check empty
@@ -162,7 +162,8 @@ def render(skill: Skill, skills: dict[str, Skill]) -> str:
     parts = [f"# Active skill: {skill.name}\n{skill.body}"]
     parts += [f"# Method: {skills[u].name}\n{skills[u].body}" for u in skill.uses if u in skills]
     if skill.notes:
-        parts.append(f"# Notes for {skill.name}\n{skill.notes}")
+        from .notes import for_prompt  # ids and counters are bookkeeping; the model sees only the advice
+        parts.append(f"# Notes for {skill.name}\n{for_prompt(skill.notes)}")
     if skill.report_sections:
         parts.append("Your final report must have these sections: " + ", ".join(skill.report_sections) + ".")
     return "\n\n".join(parts)
