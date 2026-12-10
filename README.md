@@ -1,9 +1,8 @@
 # Fletch
 
 A skill-based harness for **defensive security work on self-hosted models** (GLM, quantized DeepSeek, anything
-behind an OpenAI-compatible server). The successor to [Cold Weld](https://github.com/NoahOrejuela/Cold-Weld),
-rebuilt around a quiver of skills: each skill is one folder holding one procedure, and a small core decides which
-skills a run may draw and enforces every boundary in code.
+behind an OpenAI-compatible server), built around a quiver of skills: each skill is one folder holding one
+procedure, and a small core decides which skills a run may draw and enforces every boundary in code.
 
 Standard-library Python 3.11+, no dependencies. Status: **0.3.0**: the core, evidence verification, computed
 confidence, a second-model opinion, scope as code, and a bench for measuring models. Beacon, the improver, plugins,
@@ -33,7 +32,7 @@ it or in a config file, 3 the model server failed, 4 done but the finding needs 
 
 ## Benchmarking a model
 
-`fletch bench` runs the 16 graded scenarios ported from Cold Weld (brute force, an internal scanner, DNS
+`fletch bench` runs 16 graded scenarios (brute force, an internal scanner, DNS
 exfiltration, prompt injection, web shells, ransomware, reverse shells, FRUITSHELL, each malicious case with a benign
 or suspicious twin). Everything runs in shadow mode, so a bench changes nothing.
 
@@ -102,7 +101,7 @@ indicators, skill versions, ATT&CK ids) are written to `state/runs/`, readable o
 | `operator/temperament.toml` | Levels, lowest first: allowed risk classes, approval (`auto`, `ask`, `deny`), step, time and stage limits, stance, `review_below`. |
 | `operator/scope.toml` | The assets a run may act on (host patterns, networks). Without it, every scope-checked argument is refused. |
 
-The starter folder ships a `triage` router, `fruitshell` (a decision flow ported from Cold Weld),
+The starter folder ships a `triage` router, `fruitshell` (a decision flow),
 `ir-malware-host` (its fallback), the `reading-attacker-content` method, and example response tools that only
 print what they would do.
 
