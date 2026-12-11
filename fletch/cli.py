@@ -224,6 +224,85 @@ def cmd_improve(a) -> int:
     return 0
 
 
+def cmd_report(a) -> int:
+    from . import report
+    if a.action == "init":
+        out = Path(a.out or "case.toml")
+        if out.exists():
+            print(f"{out} already exists; nothing written", file=sys.stderr)
+            return 2
+        missing = [r for r in a.inputs if not Path(r).is_file()]
+        if missing:
+            print(f"no such run record: {', '.join(missing)}", file=sys.stderr)
+            return 2
+        out.write_text(report.init_case(a.inputs), encoding="utf-8")
+        print(f"Wrote {out}. Fill in what you know, then: fletch report build {out}")
+        return 0
+    if len(a.inputs) != 1:
+        print("report build takes one case file", file=sys.stderr)
+        return 2
+    op = config.load(a.operator)
+    model = None
+    if not a.no_model:
+        model = Model(os.environ.get("FLETCH_REPORT_BASE_URL", ""), os.environ.get("FLETCH_REPORT_MODEL", ""),
+                      os.environ.get("FLETCH_REPORT_API_KEY", ""))  # empty: falls back to FLETCH_BASE_URL / _MODEL
+    md, record = report.build(a.inputs[0], op, model=model, interactive=a.interactive, state=Path(a.state))
+    out = Path(a.out or Path(a.inputs[0]).with_suffix(".report.md"))
+    out.write_text(md, encoding="utf-8")
+    out.with_suffix(".json").write_text(json.dumps(record, indent=1, ensure_ascii=False), encoding="utf-8")
+    unverified = [report.SECTIONS[k][0] for k, d in record["drafts"].items() if d["gaps"]]
+    print(f"Wrote {out} and {out.with_suffix('.json')}.")
+    if unverified:
+        print(f"UNVERIFIED sections (see the report): {', '.join(unverified)}", file=sys.stderr)
+    return 4 if unverified else 0
+
+
+def cmd_intel(a) -> int:
+    from .fingerprint import Intel, import_checkout
+    if a.action == "import":
+        if not a.path:
+            print("intel import needs the path of a local agentic-attack-detections checkout", file=sys.stderr)
+            return 2
+        print(import_checkout(Path(a.path), Path(a.operator)))
+        return 0
+    intel = Intel(Path(a.operator))
+    if not intel:
+        print("no indicator set installed (fletch intel import PATH)")
+        return 1
+    print(f"{len(intel.indicators)} indicators for {len({i.framework for i in intel.indicators})} frameworks, "
+          f"{intel.pinned()}, imported {intel.source.get('imported', '?')}")
+    stale = sum(1 for i in intel.indicators if i.review_by and i.review_by < intel.today)
+    if stale:
+        print(f"{stale} indicators are past their source's review date: they count at one lower confidence")
+    return 0
+
+
+def cmd_fingerprint(a) -> int:
+    """Framework attribution for run records, without building a report."""
+    from .fingerprint import Intel
+    from .evidence import digest
+    intel = Intel(Path(a.operator))
+    if not intel:
+        print("no indicator set installed (fletch intel import PATH)", file=sys.stderr)
+        return 2
+    matches = []
+    for n, path in enumerate(a.records, 1):
+        run = json.loads(Path(path).read_text(encoding="utf-8"))
+        for rid, rec in (run.get("evidence") or {}).get("records", {}).items():
+            if digest(rec.get("text", "")) == rec.get("sha256"):
+                matches += intel.scan(rec.get("text", ""), f"R{n}:{rid}")
+    found = intel.attribute(matches)
+    if not found:
+        print("no indicator of a known agentic attack framework matched")
+        return 0
+    for at in found:
+        print(f"{at.name}: {at.level} (score {at.score})" + (f"  [{at.note}]" if at.note else ""))
+        for m in at.matches[:10]:
+            print(f"  {m.where}  {m.indicator.type} {m.indicator.value[:70]!r}  {m.confidence}"
+                  f"{' stale' if m.stale else ''}  {m.indicator.source_url}")
+    return 0
+
+
 def cmd_audit(a) -> int:
     ok, msg = audit.verify(Path(a.state) / "audit.jsonl")
     print(msg)
@@ -269,6 +348,20 @@ def main(argv=None) -> int:
     s.add_argument("--dry-run", action="store_true", help="search and report, but write no notes.md")
     s.add_argument("--revert", default="", metavar="SKILL", help="restore a skill's notes before its last accepted edit")
     s.set_defaults(fn=cmd_improve)
+    s = sub.add_parser("report", help="build an incident report from run records: report init RUN..., report build CASE")
+    s.add_argument("action", choices=["init", "build"])
+    s.add_argument("inputs", nargs="+", help="init: run records (state/runs/*.json); build: the case file")
+    s.add_argument("--out", default="", help="init: case file (default case.toml); build: report (default CASE.report.md)")
+    s.add_argument("--no-model", action="store_true", help="no drafting: narrative sections are left for the analyst")
+    s.add_argument("--interactive", action="store_true", help="accept, redraft with guidance, or write each section")
+    s.set_defaults(fn=cmd_report)
+    s = sub.add_parser("intel", help="the pinned agentic attack framework indicator set: intel status | intel import PATH")
+    s.add_argument("action", choices=["status", "import"])
+    s.add_argument("path", nargs="?", default="", help="import: a local agentic-attack-detections checkout")
+    s.set_defaults(fn=cmd_intel)
+    s = sub.add_parser("fingerprint", help="which agentic attack frameworks the evidence of run records points to")
+    s.add_argument("records", nargs="+")
+    s.set_defaults(fn=cmd_fingerprint)
     s = sub.add_parser("show", help="print a run record (state/runs or state/bench/runs) as a readable transcript")
     s.add_argument("record")
     s.set_defaults(fn=cmd_show)

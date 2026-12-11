@@ -100,12 +100,12 @@ class Quivers(OperatorCase):
         self.assertEqual(self.op.problems(), [])
 
     def test_ceiling_follows_temperament(self):
-        self.assertEqual(self.q("low").ceiling, {"read_log", "search_logs"})
-        self.assertEqual(self.q("medium").ceiling, {"read_log", "search_logs", "block_destination"})
+        self.assertEqual(self.q("low").ceiling, {"read_log", "search_logs", "check_indicator"})
+        self.assertEqual(self.q("medium").ceiling, {"read_log", "search_logs", "check_indicator", "block_destination"})
         self.assertIn("isolate_host", self.q("high").ceiling)
 
     def test_ceiling_is_only_the_quivers_tools(self):
-        self.assertEqual(self.q("high", ["triage"]).ceiling, {"read_log", "search_logs"})
+        self.assertEqual(self.q("high", ["triage"]).ceiling, {"read_log", "search_logs", "check_indicator"})
 
     def test_entry_is_the_router_unless_named(self):
         self.assertEqual(self.q("low").entry, "triage")
