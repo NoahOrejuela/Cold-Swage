@@ -1,10 +1,16 @@
+<p align="center">
+  <img src="brand/fletch-logo.svg" alt="Fletch" width="220">
+</p>
+
+<p align="center"><b>Skill-based defensive security harness for self-hosted models</b></p>
+
 # Fletch
 
 A skill-based harness for **defensive security work on self-hosted models** (GLM, quantized DeepSeek, anything
 behind an OpenAI-compatible server), built around a quiver of skills: each skill is one folder holding one
 procedure, and a small core decides which skills a run may draw and enforces every boundary in code.
 
-Standard-library Python 3.11+, no dependencies. Status: **0.3.0**: the core, evidence verification, computed
+Standard-library Python 3.11+, no dependencies. Status: **0.5.0**: the core, evidence verification, computed
 confidence, a second-model opinion, scope as code, a bench for measuring models, an improver that edits skill
 notes against it, and an incident report builder. Beacon, the improver, plugins,
 unattended mode and Lebel come in later releases (see [DESIGN.md](DESIGN.md)).
@@ -229,6 +235,11 @@ Frontmatter is a strict subset of YAML: one `key: value` per line, values a scal
 anything with punctuation. Anything else is refused. `name` and `description` follow Anthropic's SKILL.md format,
 so the folder stays readable elsewhere. A skill never defines tools; it names operator tools, and the temperament
 still decides whether they exist.
+
+## Brand
+
+Logos, icons, favicons, the social preview and mood boards are in [`brand/`](brand), with the rules for using them
+and the scripts that generate them. Black on white, one orange point.
 
 ## License
 
