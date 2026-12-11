@@ -29,6 +29,7 @@ from pathlib import Path
 
 from .audit import verify as verify_audit
 from .evidence import IOC, digest, norm
+from .fingerprint import Intel
 from .model import ModelError
 
 CITE = re.compile(r"\[(R\d+:E\d+|A:[a-z_]+)\]")
@@ -130,7 +131,8 @@ class Facts:
     simulated: list[str]
     recommended: list[str]
     verification: list[str]
-
+    attributions: list = field(default_factory=list)  # fingerprint.Attribution, best first
+    intel: str = ""  # which pinned indicator set was used, or why none
 
 def _when(line: str, year: int) -> tuple[str, str] | None:
     months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
@@ -226,11 +228,20 @@ def build_facts(case: Case, operator) -> Facts:
             f"report {'verified' if not review.get('gaps') else 'NOT verified: ' + '; '.join(review['gaps'])}"
             f"{second}{'; needs human review' if run.get('needs_review') else ''}"
             f"{'; shadow mode' if run.get('shadow') else ''}")
+    root = getattr(operator, "root", None)
+    intel = Intel(root) if root is not None else None
+    attributions, intel_note = [], "no operator folder"
+    if intel:
+        matches = [m for key, rec in records.items() if case.intact(rec) for m in intel.scan(rec.get("text", ""), key)]
+        attributions = intel.attribute(matches)
+        intel_note = f"{len(intel.indicators)} indicators, {intel.pinned()}"
+    elif root is not None:
+        intel_note = "no indicator set in operator/intel/agentic-attack-detections (fletch intel import PATH)"
     bad = [k for k, r in records.items() if not case.intact(r)]
     verification.append("evidence records: all intact (hash matches)" if not bad else
                         f"evidence records CHANGED since recording: {', '.join(bad)}")
     return Facts(records, cited, timeline, sorted(assets), indicators, attack, executed, simulated, recommended,
-                 verification)
+                 verification, attributions, intel_note)
 
 
 def case_text(case: Case, facts: Facts) -> str:
@@ -251,6 +262,11 @@ def case_text(case: Case, facts: Facts) -> str:
     if facts.timeline:
         out.append("\n# Timeline (from the evidence)")
         out += [f"{shown}: {event}" for _, shown, event in facts.timeline]
+    if facts.attributions:
+        out.append("\n# Framework fingerprints (computed by code; tooling, never an actor)")
+        for a in facts.attributions:
+            out.append(f"{a.name}: {a.level}" + (f" ({a.note})" if a.note else "") + "; matched: " + "; ".join(
+                f"{m.indicator.type} {m.indicator.value!r} ({m.confidence}) in [{m.where}]" for m in a.matches[:6]))
     out.append("\n# Actions\nexecuted: " + ("; ".join(facts.executed) or "none") +
                "\nsimulated or refused: " + ("; ".join(facts.simulated) or "none") +
                "\nrecommended by the runs: " + ("; ".join(facts.recommended) or "none"))
@@ -364,6 +380,24 @@ def _table(rows: list[list[str]], head: list[str]) -> list[str]:
     return ["", "| " + " | ".join(head) + " |", "|" + "---|" * len(head)] + ["| " + " | ".join(map(cell, r)) + " |" for r in rows]
 
 
+def attribution_section(facts: Facts) -> list[str]:
+    out = ["\n## Framework attribution",
+           "Computed by code from every evidence record against a pinned indicator set "
+           f"({facts.intel}). It names attack tooling, never an actor: these frameworks are used by many operators "
+           "and by red teams. **likely** needs two distinct indicators listed for that framework only, one of them high confidence and not an "
+           "address; everything else is **possible**."]
+    if not facts.attributions:
+        out.append("\nNo indicator of a known agentic attack framework matched the evidence.")
+        return out
+    for a in facts.attributions:
+        out.append(f"\n### {a.name}: {a.level}" + (f" ({a.note})" if a.note else ""))
+        out += _table([[m.indicator.type, m.indicator.value[:80], m.confidence + (" (stale)" if m.stale else ""),
+                        m.where, m.indicator.source or "", m.indicator.source_url or "",
+                        ", ".join(m.shared_with) or ""] for m in a.matches[:20]],
+                      ["Type", "Indicator", "Confidence", "Record", "Source", "Reference", "Also listed for"])
+    return out
+
+
 def assemble(case: Case, facts: Facts, drafts: dict[str, Draft], *, models: str, audit_status: str) -> str:
     inc, an = case.incident, case.analyst
     title = inc.get("title") or (case.runs[0].get("task") or "Incident")[:80]
@@ -398,10 +432,13 @@ def assemble(case: Case, facts: Facts, drafts: dict[str, Draft], *, models: str,
     out += section("analysis")
     out += section("root_cause")
     out += ["\n## Impact", (an["impact"] + " [A:impact]") if an["impact"] else PLACEHOLDER]
+    known_fw = {m.indicator.value.lower(): a.name for a in facts.attributions for m in a.matches}
     out += ["\n## Indicators", "Only indicators that appear in cited evidence."]
-    out += _table([[i, "IPv4" if i.count(".") == 3 else f"hash ({len(i) * 4} bits)", ", ".join(ks)]
-                   for i, ks in sorted(facts.indicators.items())], ["Indicator", "Type", "Records"]) \
+    out += _table([[i, "IPv4" if i.count(".") == 3 else f"hash ({len(i) * 4} bits)", ", ".join(ks),
+                    known_fw.get(i.lower(), "")]
+                   for i, ks in sorted(facts.indicators.items())], ["Indicator", "Type", "Records", "Known framework"]) \
         if facts.indicators else ["None."]
+    out += attribution_section(facts)
     out += ["\n## MITRE ATT&CK", "As declared by the skills that handled the incident; not inferred."]
     out += _table([[t, s] for t, s in facts.attack], ["Technique", "Skill"]) if facts.attack else ["None declared."]
     out += ["\n## Response actions", "### Executed by Fletch", *([f"- {x}" for x in facts.executed] or ["- none"]),
@@ -456,6 +493,16 @@ def build(case_path: str | Path, operator, *, model=None, interactive: bool = Fa
               "drafts": {k: asdict(d) for k, d in drafts.items()},
               "facts": {"timeline": facts.timeline, "assets": facts.assets, "indicators": facts.indicators,
                         "attack": facts.attack, "executed": facts.executed, "simulated": facts.simulated,
-                        "recommended": facts.recommended, "verification": facts.verification},
+                        "recommended": facts.recommended, "verification": facts.verification,
+                        "intel": facts.intel,
+                        "attribution": [{"framework": a.framework, "name": a.name, "level": a.level,
+                                         "score": a.score, "note": a.note,
+                                         "matches": [{"type": m.indicator.type, "value": m.indicator.value,
+                                                      "confidence": m.confidence, "stale": m.stale,
+                                                      "record": m.where, "line": m.line,
+                                                      "source": m.indicator.source,
+                                                      "source_url": m.indicator.source_url,
+                                                      "shared_with": m.shared_with} for m in a.matches]}
+                                        for a in facts.attributions]},
               "runs": case.run_paths, "audit": audit_status, "model": models}
     return md, record

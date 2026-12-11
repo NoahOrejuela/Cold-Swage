@@ -227,6 +227,14 @@ scenarios per skill, more trials and repeated runs are what make them trustworth
 - **Human guidance.** Analyst answers appear verbatim and are citable; `--interactive` offers accept, redraft with
   guidance, write your own, or skip for each section; `--no-model` writes no narrative at all. The Verification
   section records which sections a model drafted, which an analyst accepted or wrote, and which are unverified.
+- **Framework fingerprinting.** Every intact evidence record is scanned against a pinned copy of the
+  agentic-attack-detections indicator set (MIT, commit recorded in `SOURCE.toml`). Addresses, hashes and favicon
+  hashes match whole tokens; text indicators match case-insensitively, short ones as whole words; ports are never
+  matched. An indicator listed for several frameworks splits its weight and never counts toward **likely**; one past
+  its source's review date counts one confidence lower. **likely** = two distinct own indicators, one high and not an
+  address; address-only matches are labelled infrastructure overlap; two frameworks within one point are both
+  **possible**. The attribution names tooling, not actors. Refreshing the data is an operator step
+  (`fletch intel import` from a reviewed checkout), never a run-time fetch.
 - **Structure.** The common questions of IR reporting (what happened and when, root cause and how it is known, what
   was done and remains, lessons learned) and the detect / respond / recover phases of NIST SP 800-61r3.
 
@@ -239,7 +247,8 @@ scenarios per skill, more trials and repeated runs are what make them trustworth
 | 0.3 | Bench: 16 scenarios with routing expectations, staged and static modes, the metrics above. Skills added for them: ssh-bruteforce, ransomware-llm, aspx-webshell, reverse-shell-relay. `<think>` stripping for Qwen3-style models. |
 | 4 | More skills (credential dumping, implants, tunnels, miners, supply chain, cloud) as decision flows, with a malicious case and benign twin each. Chained-incident scenarios; the free-swap comparison mode. |
 | 5 | Beacon. Per-skill deterministic validators (a check script a skill ships, run on recorded evidence). |
-| 0.5 (this) | Incident report builder: case file, facts by code, cited drafts with checks, interactive guidance. |
+| 0.5 (this) | Incident report builder: case file, facts by code, cited drafts with checks, interactive guidance, per-framework fingerprinting from the pinned agentic-attack-detections indicator set, `check_indicator` tool. |
+| next | Per-framework skills from each framework's source-code signals (home folders, config keys, process trees), with bench scenarios built from the project's test captures and benign data. |
 | 0.4 | Improver: reflective, itemized edits to skill notes, gated on training scenarios, held-out test split, rejected-edit buffer, leak checks, revert. |
 | 7 | Plugins and skill packs from GitHub, MCP over stdio. Optional OS sandbox per tool (bubblewrap). |
 | 8 | Unattended mode (rules may name a starting skill and a quiver), approval queue, canaries, storage, Lebel. |

@@ -31,6 +31,16 @@ pattern = { type = "string", description = "text to look for" }
 file = { type = "string", description = "log file name", pattern = "[A-Za-z0-9_.]+" }
 limit = { type = "integer", description = "max lines", default = 20, max = 500 }
 
+[[tool]]
+name = "check_indicator"
+description = "Look up a value (address, domain, hash, user agent, path, file name) in the pinned indicator set of known agentic attack frameworks. Returns the framework and the public source for each hit."
+risk = "read"
+base = true
+command = ["python", "scripts/intel.py", "{value}"]
+timeout = 30
+[tool.args]
+value = { type = "string", description = "the exact value copied from the evidence" }
+
 # Example response tools. scripts/respond.py only prints what it would do: replace it with your own tooling.
 
 [[tool]]

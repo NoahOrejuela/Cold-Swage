@@ -257,6 +257,52 @@ def cmd_report(a) -> int:
     return 4 if unverified else 0
 
 
+def cmd_intel(a) -> int:
+    from .fingerprint import Intel, import_checkout
+    if a.action == "import":
+        if not a.path:
+            print("intel import needs the path of a local agentic-attack-detections checkout", file=sys.stderr)
+            return 2
+        print(import_checkout(Path(a.path), Path(a.operator)))
+        return 0
+    intel = Intel(Path(a.operator))
+    if not intel:
+        print("no indicator set installed (fletch intel import PATH)")
+        return 1
+    print(f"{len(intel.indicators)} indicators for {len({i.framework for i in intel.indicators})} frameworks, "
+          f"{intel.pinned()}, imported {intel.source.get('imported', '?')}")
+    stale = sum(1 for i in intel.indicators if i.review_by and i.review_by < intel.today)
+    if stale:
+        print(f"{stale} indicators are past their source's review date: they count at one lower confidence")
+    return 0
+
+
+def cmd_fingerprint(a) -> int:
+    """Framework attribution for run records, without building a report."""
+    from .fingerprint import Intel
+    from .evidence import digest
+    intel = Intel(Path(a.operator))
+    if not intel:
+        print("no indicator set installed (fletch intel import PATH)", file=sys.stderr)
+        return 2
+    matches = []
+    for n, path in enumerate(a.records, 1):
+        run = json.loads(Path(path).read_text(encoding="utf-8"))
+        for rid, rec in (run.get("evidence") or {}).get("records", {}).items():
+            if digest(rec.get("text", "")) == rec.get("sha256"):
+                matches += intel.scan(rec.get("text", ""), f"R{n}:{rid}")
+    found = intel.attribute(matches)
+    if not found:
+        print("no indicator of a known agentic attack framework matched")
+        return 0
+    for at in found:
+        print(f"{at.name}: {at.level} (score {at.score})" + (f"  [{at.note}]" if at.note else ""))
+        for m in at.matches[:10]:
+            print(f"  {m.where}  {m.indicator.type} {m.indicator.value[:70]!r}  {m.confidence}"
+                  f"{' stale' if m.stale else ''}  {m.indicator.source_url}")
+    return 0
+
+
 def cmd_audit(a) -> int:
     ok, msg = audit.verify(Path(a.state) / "audit.jsonl")
     print(msg)
@@ -309,6 +355,13 @@ def main(argv=None) -> int:
     s.add_argument("--no-model", action="store_true", help="no drafting: narrative sections are left for the analyst")
     s.add_argument("--interactive", action="store_true", help="accept, redraft with guidance, or write each section")
     s.set_defaults(fn=cmd_report)
+    s = sub.add_parser("intel", help="the pinned agentic attack framework indicator set: intel status | intel import PATH")
+    s.add_argument("action", choices=["status", "import"])
+    s.add_argument("path", nargs="?", default="", help="import: a local agentic-attack-detections checkout")
+    s.set_defaults(fn=cmd_intel)
+    s = sub.add_parser("fingerprint", help="which agentic attack frameworks the evidence of run records points to")
+    s.add_argument("records", nargs="+")
+    s.set_defaults(fn=cmd_fingerprint)
     s = sub.add_parser("show", help="print a run record (state/runs or state/bench/runs) as a readable transcript")
     s.add_argument("record")
     s.set_defaults(fn=cmd_show)
